@@ -2,9 +2,10 @@ import unittest
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus
-from opendbc.car.structs import CarParams
+from opendbc.car.structs import CarControl, CarParams, CarState
 from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.toyota.fingerprints import FW_VERSIONS
+from opendbc.car.toyota.carcontroller import CarController
 from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.radar_interface import RadarInterface
 from opendbc.car.toyota.values import CAR, DBC, ToyotaFlags, FW_QUERY_CONFIG, PLATFORM_CODE_ECUS, \
@@ -195,3 +196,57 @@ class TestToyotaRadarStatus(unittest.TestCase):
   def test_fault(self):
     assert self._errors(3, 0).radarUnavailableTemporary
     assert self._errors(1, 3).radarUnavailableTemporary
+
+
+class TestToyotaTSSPTune(unittest.TestCase):
+  """TOP: TSS-P tune follows dodgypilot's Prius PCM compensation"""
+
+  def setUp(self):
+    CP = CarInterface.get_non_essential_params(CAR.TOYOTA_PRIUS_V)
+    CP.flags |= ToyotaFlags.TSSP_TUNE.value
+    self.CC_ = CarController(DBC[CP.carFingerprint], CP)
+
+    class FakeCS:
+      pass
+    self.CS = FakeCS()
+    self.CS.out = CarState(vEgo=10., canValid=True)
+    self.CS.pcm_accel_net = 0.3
+    self.CS.pcm_accel_net_valid = True
+
+  def _step(self, accel, stopping=False, fcw=False, long_active=True):
+    CC = CarControl(longActive=long_active)
+    CC.actuators.accel = accel
+    cmd, accel_net = self.CC_._update_tssp_long(CC, self.CS, stopping, fcw, False)
+    self.CC_.accel = cmd
+    return cmd, accel_net
+
+  def _settle(self, accel, **kwargs):
+    for _ in range(100):
+      out = self._step(accel, **kwargs)
+    return out
+
+  def test_compensates_positive_request(self):
+    cmd, accel_net = self._settle(0.5)
+    self.assertAlmostEqual(cmd, 0.8)
+    self.assertAlmostEqual(accel_net, 0.5)
+
+  def test_no_compensation_on_braking(self):
+    cmd, _ = self._settle(-1.0)
+    self.assertAlmostEqual(cmd, -1.0)
+
+  def test_no_propulsion_when_stopping_or_fcw(self):
+    self.assertLessEqual(self._settle(0.5, stopping=True)[0], 0.0)
+    self.assertLessEqual(self._settle(0.5, fcw=True)[0], 0.0)
+
+  def test_positive_growth_rate_limited(self):
+    self._settle(0.0)
+    cmd, _ = self._step(1.5)
+    self.assertLessEqual(cmd, 0.12 + 1e-6)
+
+  def test_stale_force_no_compensation(self):
+    self.CS.pcm_accel_net_valid = False
+    cmd, _ = self._settle(0.5)
+    self.assertAlmostEqual(cmd, 0.5)
+
+  def test_inactive(self):
+    self.assertEqual(self._settle(0.5, long_active=False), (0.0, 0.0))

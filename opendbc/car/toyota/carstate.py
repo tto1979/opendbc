@@ -1,4 +1,5 @@
 import copy
+import math
 
 from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, DT_CTRL, create_button_events, structs
@@ -30,6 +31,16 @@ class AccelPersonality:
     stock = 3
 
 
+def _fresh_signal(cp, message, signal, max_age_s):
+  """TOP (from dodgypilot): a signal received within max_age_s on the parser's clock, else None."""
+  timestamp = cp.ts_nanos.get(message, {}).get(signal, 0)
+  age = cp._last_update_nanos - timestamp
+  if timestamp <= 0 or not 0 <= age <= max_age_s * 1e9:
+    return None
+  value = cp.vl.get(message, {}).get(signal)
+  return value if value is not None and math.isfinite(value) else None
+
+
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
@@ -58,6 +69,9 @@ class CarState(CarStateBase):
     self.lkas_hud = {}
     self.gvc = 0.0
     self.mass = get_mass(CP.carFingerprint)  # TOP: CarParams.mass is gone upstream
+    # TOP: TSS-P tune, PCM_CRUISE NEUTRAL_FORCE as an acceleration. Valid only for a fresh sample (dodgypilot)
+    self.pcm_accel_net = 0.0
+    self.pcm_accel_net_valid = False
     self.secoc_synchronization = None
 
     # zss
@@ -110,7 +124,9 @@ class CarState(CarStateBase):
     if not self.CP.flags & ToyotaFlags.SECOC.value:
       self.gvc = cp.vl["VSC1S07"]["GVC"]
     if not (self.CP.flags & ToyotaFlags.SECOC.value):
-      self.pcm_accel_net = cp.vl["PCM_CRUISE"]["NEUTRAL_FORCE"] / self.mass
+      force = _fresh_signal(cp, "PCM_CRUISE", "NEUTRAL_FORCE", 0.25)
+      self.pcm_accel_net_valid = force is not None and cp.can_valid
+      self.pcm_accel_net = force / self.mass if self.pcm_accel_net_valid else 0.0
 
     ret.doorOpen = any([cp.vl["BODY_CONTROL_STATE"]["DOOR_OPEN_FL"], cp.vl["BODY_CONTROL_STATE"]["DOOR_OPEN_FR"],
                         cp.vl["BODY_CONTROL_STATE"]["DOOR_OPEN_RL"], cp.vl["BODY_CONTROL_STATE"]["DOOR_OPEN_RR"]])

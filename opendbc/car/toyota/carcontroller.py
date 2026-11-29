@@ -35,7 +35,7 @@ MAX_STEER_RATE_FRAMES = 17  # tx control frames needed before torque can be cut
 MAX_USER_TORQUE = 500
 
 
-# PCM compensatory force calculation threshold interpolation values
+# TSS-P tune (dodgypilot's Prius PCM compensation): PCM neutral-force latch threshold
 COMPENSATORY_CALCULATION_THRESHOLD_V = [-0.2, -0.2, -0.05]  # m/s^2
 COMPENSATORY_CALCULATION_THRESHOLD_BP = [0., 20., 32.]  # m/s
 
@@ -97,6 +97,8 @@ class CarController(CarControllerBase):
     self.lead = False
     self._standstill_req = False
     self.prohibit_neg_calculation = True
+    self.pcm_accel_compensation = 0.0
+    self.tssp_accel_net = 0.0
 
     # *** start long control state ***
     self.long_pid = get_long_tune(self.CP, self.params)
@@ -128,6 +130,44 @@ class CarController(CarControllerBase):
     self.blindspot_frame = 0
     self.blindspot_rate = 20
     self.blindspot_always_on = True
+
+  def _update_tssp_long(self, CC, CS, stopping, fcw_alert, pcm_cancel_cmd):
+    """TSS-P tune, following dodgypilot's Prius PCM compensation (cydia2020/opendbc 6bb9fb2, 08c7b48).
+    Returns (ACCEL_CMD, ACCEL_CMD_ALT). The integral runs in LongControl, so no inner PID or pitch compensation."""
+    self.long_pid.reset()
+    active = CC.longActive and not pcm_cancel_cmd and CS.out.canValid
+    if not active:
+      self.prohibit_neg_calculation = True
+
+    # a valid sample may clear the latch even during an inactive cycle (legacy ordering)
+    force_valid = CS.pcm_accel_net_valid and math.isfinite(CS.pcm_accel_net)
+    neutral_accel = CS.pcm_accel_net if force_valid else 0.0
+    threshold = np.interp(CS.out.vEgo, COMPENSATORY_CALCULATION_THRESHOLD_BP, COMPENSATORY_CALCULATION_THRESHOLD_V)
+    if force_valid and neutral_accel > threshold:
+      self.prohibit_neg_calculation = False
+
+    request = CC.actuators.accel
+    if not active or not math.isfinite(request):
+      self.pcm_accel_compensation = 0.0
+      self.tssp_accel_net = 0.0
+      return 0.0, 0.0
+    request = float(np.clip(request, self.params.ACCEL_MIN, self.params.ACCEL_MAX))
+
+    # never add propulsion while braking, stopping or on a collision warning; braking requests pass unchanged
+    inhibit_positive = (stopping or CS.out.brakePressed or CS.out.gasPressed or
+                        CS.out.stockAeb or CS.out.stockFcw or fcw_alert)
+    if inhibit_positive:
+      request = min(request, 0.0)
+    use_comp = (force_valid and not self.prohibit_neg_calculation and request > 0.0 and
+                not CS.out.cruiseState.standstill and not inhibit_positive)
+    self.pcm_accel_compensation = neutral_accel if use_comp else 0.0
+    candidate = request + self.pcm_accel_compensation
+    if request > 0.0:
+      # cap positive growth with upstream's windup rate; the compensation can't flip the sign or delay braking
+      candidate = min(max(0.0, candidate), max(0.0, self.accel) + ACCEL_WINDUP_LIMIT)
+      request = min(request, max(0.0, self.tssp_accel_net) + ACCEL_WINDUP_LIMIT)
+    self.tssp_accel_net = request
+    return float(np.clip(candidate, self.params.ACCEL_MIN, self.params.ACCEL_MAX)), CC.actuators.accel
 
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
@@ -321,19 +361,11 @@ class CarController(CarControllerBase):
           else:
             self.distance_button = 0
 
+        accel_net = actuators.accel
         if self.ToyotaTune:
-          # Set thresholds for compensatory force calculations
-          comp_thresh = np.interp(CS.out.vEgo, COMPENSATORY_CALCULATION_THRESHOLD_BP, COMPENSATORY_CALCULATION_THRESHOLD_V)
-          if not CC.longActive:
-            self.prohibit_neg_calculation = True
-          if CS.pcm_accel_net > comp_thresh:
-            self.prohibit_neg_calculation = False
-          # Calculate acceleration offset only when allowed
-          self.pcm_accel_compensation = CS.pcm_accel_net if CC.longActive and not self.prohibit_neg_calculation else 0.0
-          # Compute PCM acceleration command only if long control is active
-          pcm_accel_cmd = float(np.clip(actuators.accel + self.pcm_accel_compensation, self.params.ACCEL_MIN, self.params.ACCEL_MAX)) if CC.longActive and not \
-             CS.out.cruiseState.standstill else 0.0
-          self.permit_braking = CC.longActive
+          pcm_accel_cmd, accel_net = self._update_tssp_long(CC, CS, stopping, fcw_alert, pcm_cancel_cmd)
+          self.permit_braking = True
+          self.prev_accel = pcm_accel_cmd
         else:
           # internal PCM gas command can get stuck unwinding from negative accel so we apply a generous rate limit
           pcm_accel_cmd = actuators.accel
@@ -399,7 +431,7 @@ class CarController(CarControllerBase):
             self.standstill_req = False
 
         main_accel_cmd = 0. if self.CP.flags & ToyotaFlags.SECOC.value else pcm_accel_cmd
-        can_sends.append(toyotacan.create_accel_command(self.packer,  main_accel_cmd, actuators.accel, pcm_cancel_cmd, self.permit_braking, self.standstill_req,
+        can_sends.append(toyotacan.create_accel_command(self.packer,  main_accel_cmd, accel_net, pcm_cancel_cmd, self.permit_braking, self.standstill_req,
                                                         self.lead or CS.out.vEgo < 12., CS.acc_type, fcw_alert, self.distance_button, reverse_acc))
         if self.CP.flags & ToyotaFlags.SECOC.value:
           acc_cmd_2 = toyotacan.create_accel_command_2(self.packer, pcm_accel_cmd)
