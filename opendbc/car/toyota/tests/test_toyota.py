@@ -1,9 +1,12 @@
 import unittest
 
+from opendbc.can import CANPacker
 from opendbc.car import Bus
 from opendbc.car.structs import CarParams
 from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.toyota.fingerprints import FW_VERSIONS
+from opendbc.car.toyota.interface import CarInterface
+from opendbc.car.toyota.radar_interface import RadarInterface
 from opendbc.car.toyota.values import CAR, DBC, ToyotaFlags, FW_QUERY_CONFIG, PLATFORM_CODE_ECUS, \
                                                   FUZZY_EXCLUDED_PLATFORMS, get_platform_codes
 from opendbc.testing import fuzzy_test
@@ -166,3 +169,29 @@ class TestToyotaFingerprint(unittest.TestCase):
         platforms_with_shared_codes |= {str(platform), *matches}
 
     assert platforms_with_shared_codes == FUZZY_EXCLUDED_PLATFORMS, (len(platforms_with_shared_codes), len(FW_VERSIONS))
+
+
+class TestToyotaRadarStatus(unittest.TestCase):
+  """TOP: RADAR_STATUS 0 ("no points", non-US cars at a standstill) isn't an error, a fault or pre-fault is"""
+
+  def _errors(self, radar_status: int, pre_fault: int):
+    CP = CarInterface.get_non_essential_params(CAR.TOYOTA_PRIUS_V)
+    RI = RadarInterface(CP)
+    packer = CANPacker(DBC[CP.carFingerprint][Bus.radar])
+    msgs = [packer.make_can_msg('STATUS_MSG', 1, {'RADAR_STATUS': radar_status, 'RADAR_PRE_FAULT': pre_fault})]
+    msgs += [packer.make_can_msg(addr, 1, {}) for addr in RI.RADAR_A_MSGS + RI.RADAR_B_MSGS]
+    rr = None
+    for t in range(10):
+      rr = RI.update([(int(t * 5e7), [(addr, dat, bus) for addr, dat, bus in msgs])]) or rr
+    assert rr is not None
+    return rr.errors
+
+  def test_ok(self):
+    assert not self._errors(1, 0).radarUnavailableTemporary
+
+  def test_no_points_at_standstill(self):
+    assert not self._errors(0, 0).radarUnavailableTemporary
+
+  def test_fault(self):
+    assert self._errors(3, 0).radarUnavailableTemporary
+    assert self._errors(1, 3).radarUnavailableTemporary

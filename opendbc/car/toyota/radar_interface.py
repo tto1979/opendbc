@@ -59,7 +59,10 @@ class RadarInterface(RadarInterfaceBase):
     if not self.rcp.can_valid:
       ret.errors.canError = True
 
-    if self.rcp.vl['STATUS_MSG']['RADAR_STATUS'] != 1 or self.rcp.vl['STATUS_MSG']['RADAR_PRE_FAULT'] != 0:
+    # TOP: RADAR_STATUS 0 ("no points") is what non-US radars report whenever the car is at a standstill (and while
+    # initializing), so it isn't an error: only a fault (3, e.g. dirty radar) or a pre-fault is. Upstream's
+    # `!= 1` soft-disabled non-US cars at every stop.
+    if self.rcp.vl['STATUS_MSG']['RADAR_STATUS'] == 3 or self.rcp.vl['STATUS_MSG']['RADAR_PRE_FAULT'] != 0:
       ret.errors.radarUnavailableTemporary = True
 
     for ii in sorted(updated_messages):
