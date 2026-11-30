@@ -47,6 +47,14 @@ TSSP_COMP_BLEND = 0.5  # m/s^2
 # Starting point from the Prius v sim; to be tuned from a launch rlog.
 TSSP_LAUNCH_BOOST_BP = [0., 5., 10.]  # m/s
 TSSP_LAUNCH_BOOST_V = [0.3, 0.15, 0.]
+# TOP: TSS-P tune + sDSU standstill breakaway. Prius v rlogs: the car only rolls once the PCM's net accel reaches
+# ~0.45-0.55 m/s^2, but the plan starts at 0.2-0.3 and ramps, so wheels moved 1.2-1.6 s after the hold released.
+# While the plan clearly wants to go, the command gets a floor that fades out by 0.3 m/s.
+TSSP_START_FLOOR_BP = [0., 0.3]  # m/s
+TSSP_START_FLOOR_V = [0.7, 0.]  # m/s^2
+# The floor arms once LongControl's request exceeds TSSP_START_MIN_REQUEST and stays armed until the request drops
+# to 0, so a plan hovering near the threshold can't chatter the command 0.1 <-> 0.7.
+TSSP_START_MIN_REQUEST = 0.1  # m/s^2
 
 # resume, lead, and lane lines hysteresis
 UI_HYSTERESIS_TIME = 1.  # seconds
@@ -108,6 +116,7 @@ class CarController(CarControllerBase):
     self.prohibit_neg_calculation = True
     self.pcm_accel_compensation = 0.0
     self.tssp_accel_net = 0.0
+    self.tssp_start_floor = False
 
     # *** start long control state ***
     self.long_pid = get_long_tune(self.CP, self.params)
@@ -160,19 +169,28 @@ class CarController(CarControllerBase):
     if not active or not math.isfinite(request):
       self.pcm_accel_compensation = 0.0
       self.tssp_accel_net = 0.0
+      self.tssp_start_floor = False
       return 0.0, 0.0
     request = float(np.clip(request, self.params.ACCEL_MIN, self.params.ACCEL_MAX))
 
     # never add propulsion while braking, stopping or on a collision warning; braking requests pass unchanged
     inhibit_positive = (stopping or CS.out.brakePressed or CS.out.gasPressed or
                         CS.out.stockAeb or CS.out.stockFcw or fcw_alert)
+    sdsu = bool(self.CP.flags & ToyotaFlags.SMART_DSU)
+    if inhibit_positive or request <= 0.0 or CS.out.vEgo >= TSSP_START_FLOOR_BP[-1]:
+      self.tssp_start_floor = False
+    elif sdsu and request > TSSP_START_MIN_REQUEST:
+      self.tssp_start_floor = True
     if inhibit_positive:
       request = min(request, 0.0)
-    elif request > 0.0 and self.CP.flags & ToyotaFlags.SMART_DSU:
+    elif request > 0.0 and sdsu:
       # launch feedforward (TSS-P tune + sDSU only, the cars whose LongControl ki is 0 for this tune; no TSS2 car
       # can get SMART_DSU): quicker pull-away without an integral to wind up
       request = min(request * (1.0 + float(np.interp(CS.out.vEgo, TSSP_LAUNCH_BOOST_BP, TSSP_LAUNCH_BOOST_V))),
                     self.params.ACCEL_MAX)
+      # standstill breakaway floor: get the PCM over its ~0.5 m/s^2 breakaway right away instead of waiting for the plan
+      if self.tssp_start_floor:
+        request = max(request, float(np.interp(CS.out.vEgo, TSSP_START_FLOOR_BP, TSSP_START_FLOOR_V)))
     use_comp = (force_valid and not self.prohibit_neg_calculation and request > 0.0 and
                 not CS.out.cruiseState.standstill and not inhibit_positive)
     comp_scale = float(np.clip(request / TSSP_COMP_BLEND, 0.0, 1.0)) if use_comp else 0.0

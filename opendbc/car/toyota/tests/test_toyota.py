@@ -261,11 +261,38 @@ class TestToyotaTSSPTune(unittest.TestCase):
   def test_launch_feedforward(self):
     # TSS-P: positive requests scaled by 1.3 at 0 m/s, 1.15 at 5 m/s, none from 10 m/s
     self.CS.pcm_accel_net_valid = False
-    for v_ego, expected in ((0., 0.5 * 1.3), (5., 0.5 * 1.15), (10., 0.5), (25., 0.5)):
+    for v_ego, expected in ((0., 1.3), (5., 1.15), (10., 1.0), (25., 1.0)):
       self.CS.out.vEgo = v_ego
-      cmd, accel_net = self._settle(0.5)
+      cmd, accel_net = self._settle(1.0)
       self.assertAlmostEqual(cmd, expected, places=5)
-      self.assertAlmostEqual(accel_net, 0.5)  # ACCEL_CMD_ALT stays LongControl's request
+      self.assertAlmostEqual(accel_net, 1.0)  # ACCEL_CMD_ALT stays LongControl's request
+
+  def test_standstill_start_floor(self):
+    # breakaway floor 0.7 m/s^2 at standstill, fading out by 0.3 m/s, only once the plan clearly wants to go
+    self.CS.pcm_accel_net_valid = False
+    for v_ego, request, expected in ((0., 0.2, 0.7), (0.15, 0.2, 0.35), (0.3, 0.2, 0.2 * (1 + 0.291)),
+                                     (0., 0.05, 0.05 * 1.3), (0., 1.0, 1.3)):
+      self.CS.out.vEgo = v_ego
+      self.assertAlmostEqual(self._settle(request)[0], expected, places=5, msg=(v_ego, request))
+    self.CS.out.vEgo = 0.
+    self.assertLessEqual(self._settle(0.2, stopping=True)[0], 0.0)
+    self.assertLessEqual(self._settle(0.2, fcw=True)[0], 0.0)
+    self.CS.out.gasPressed = True
+    self.assertLessEqual(self._settle(0.2)[0], 0.0)
+
+  def test_standstill_start_floor_hysteresis(self):
+    # armed above 0.1, held while the plan stays positive, released at <= 0: no 0.1 <-> 0.7 chatter
+    self.CS.pcm_accel_net_valid = False
+    self.CS.out.vEgo = 0.
+    self.assertAlmostEqual(self._settle(0.05)[0], 0.05 * 1.3)
+    self.assertAlmostEqual(self._settle(0.2)[0], 0.7)
+    self.assertAlmostEqual(self._settle(0.05)[0], 0.7)
+    self.assertLessEqual(self._settle(-0.01)[0], 0.0)
+    self.assertAlmostEqual(self._settle(0.05)[0], 0.05 * 1.3)
+    # disengaging clears it
+    self._settle(0.2)
+    self._step(0.2, long_active=False)
+    self.assertAlmostEqual(self._settle(0.05)[0], 0.05 * 1.3)
 
   def test_launch_feedforward_limits(self):
     self.CS.pcm_accel_net_valid = False
