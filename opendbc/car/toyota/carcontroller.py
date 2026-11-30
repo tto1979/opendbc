@@ -379,8 +379,6 @@ class CarController(CarControllerBase):
           # TODO: on uphills this sometimes sets PERMIT_BRAKING low not considering the creep force
           net_acceleration_request = pcm_accel_cmd + accel_due_to_pitch
 
-          # upstream runs the closed-loop accel PID + pitch compensation on every Toyota; gating it to
-          # TSS2 left TSS-P (e.g. Prius v) fully open-loop on accel (openpilot long PID has ki=0 too)
           # GVC does not overshoot ego acceleration when starting from stop, but still has a similar delay
           if not self.CP.flags & ToyotaFlags.SECOC.value:
             a_ego_blended = float(np.interp(CS.out.vEgo, [1.0, 2.0], [CS.gvc, CS.out.aEgo]))
@@ -413,6 +411,13 @@ class CarController(CarControllerBase):
                                                  feedforward=pcm_accel_cmd,
                                                  freeze_integrator=actuators.longControlState != LongCtrlState.pid)
           else:
+            self.long_pid.reset()
+
+          # TOP (dragonpilot rick, from sunnypilot's Jason): no delay compensation on TSS-P (e.g. sDSU cars), send
+          # actuators.accel as is. The accel PID + pitch compensation fights the TSS-P PCM and gives a bucking ride.
+          # https://github.com/sunnypilot/opendbc/compare/dd2016f77f8467ca2f7934db1b8c6d73164b3df7...f90b75b1531d0ef949c1c7fb8c175059448a2a97
+          if not self.CP.flags & ToyotaFlags.TSS2:
+            pcm_accel_cmd = actuators.accel
             self.long_pid.reset()
 
           # Along with rate limiting positive jerk above, this greatly improves gas response time
