@@ -203,7 +203,7 @@ class TestToyotaTSSPTune(unittest.TestCase):
 
   def setUp(self):
     CP = CarInterface.get_non_essential_params(CAR.TOYOTA_PRIUS_V)
-    CP.flags |= ToyotaFlags.TSSP_TUNE.value
+    CP.flags |= ToyotaFlags.TSSP_TUNE.value | ToyotaFlags.SMART_DSU.value
     self.CC_ = CarController(DBC[CP.carFingerprint], CP)
 
     class FakeCS:
@@ -274,13 +274,16 @@ class TestToyotaTSSPTune(unittest.TestCase):
     self.assertLessEqual(self._settle(0.5, stopping=True)[0], 0.0)
     self.assertLessEqual(self._settle(1.9)[0], self.CC_.params.ACCEL_MAX)
 
-  def test_no_launch_feedforward_on_tss2(self):
-    CP = CarInterface.get_non_essential_params(CAR.TOYOTA_RAV4_TSS2)
-    CP.flags |= ToyotaFlags.TSSP_TUNE.value
-    self.CC_ = CarController(DBC[CP.carFingerprint], CP)
-    self.CS.pcm_accel_net_valid = False
-    self.CS.out.vEgo = 0.
-    self.assertAlmostEqual(self._settle(0.5)[0], 0.5)
+  def test_launch_feedforward_only_with_sdsu(self):
+    # tune on but no sDSU (TSS-P without DSU, or TSS2): no launch feedforward
+    for car in (CAR.TOYOTA_PRIUS_V, CAR.TOYOTA_RAV4_TSS2):
+      CP = CarInterface.get_non_essential_params(car)
+      CP.flags |= ToyotaFlags.TSSP_TUNE.value
+      self.assertFalse(CP.flags & ToyotaFlags.SMART_DSU)
+      self.CC_ = CarController(DBC[CP.carFingerprint], CP)
+      self.CS.pcm_accel_net_valid = False
+      self.CS.out.vEgo = 0.
+      self.assertAlmostEqual(self._settle(0.5)[0], 0.5)
 
   def test_sdsu_tune_keeps_longcontrol_ki_zero(self):
     # TSS-P tune + sDSU: no LongControl integral (it wound up on the PCM lag and surged after hard brakes)

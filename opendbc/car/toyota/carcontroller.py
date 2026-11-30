@@ -42,7 +42,7 @@ COMPENSATORY_CALCULATION_THRESHOLD_BP = [0., 20., 32.]  # m/s
 # Adding it in full on any positive request (dodgypilot) steps the command each time LongControl's request crosses 0,
 # a limit cycle in steady cruise (bucking).
 TSSP_COMP_BLEND = 0.5  # m/s^2
-# TOP: TSS-P launch feedforward. Positive requests are scaled by 1 + gain(vEgo) at low speed, fading out by 10 m/s.
+# TOP: TSS-P tune + sDSU launch feedforward. Positive requests are scaled by 1 + gain(vEgo) at low speed, fading out by 10 m/s.
 # A fixed gain gives the quicker launch without the windup/overshoot an integral gives (LongControl ki is 0 here).
 # Starting point from the Prius v sim; to be tuned from a launch rlog.
 TSSP_LAUNCH_BOOST_BP = [0., 5., 10.]  # m/s
@@ -142,7 +142,7 @@ class CarController(CarControllerBase):
 
   def _update_tssp_long(self, CC, CS, stopping, fcw_alert, pcm_cancel_cmd):
     """TSS-P tune, following dodgypilot's Prius PCM compensation (cydia2020/opendbc 6bb9fb2, 08c7b48).
-    Returns (ACCEL_CMD, ACCEL_CMD_ALT). No inner PID or pitch compensation here; on TSS-P a fixed low-speed launch
+    Returns (ACCEL_CMD, ACCEL_CMD_ALT). No inner PID or pitch compensation here; on sDSU cars a fixed low-speed launch
     feedforward replaces the integral (LongControl ki is 0 for TSS-P tune + sDSU)."""
     self.long_pid.reset()
     active = CC.longActive and not pcm_cancel_cmd and CS.out.canValid
@@ -168,8 +168,9 @@ class CarController(CarControllerBase):
                         CS.out.stockAeb or CS.out.stockFcw or fcw_alert)
     if inhibit_positive:
       request = min(request, 0.0)
-    elif request > 0.0 and not self.CP.flags & ToyotaFlags.TSS2:
-      # launch feedforward (TSS-P only): quicker pull-away without an integral to wind up
+    elif request > 0.0 and self.CP.flags & ToyotaFlags.SMART_DSU:
+      # launch feedforward (TSS-P tune + sDSU only, the cars whose LongControl ki is 0 for this tune; no TSS2 car
+      # can get SMART_DSU): quicker pull-away without an integral to wind up
       request = min(request * (1.0 + float(np.interp(CS.out.vEgo, TSSP_LAUNCH_BOOST_BP, TSSP_LAUNCH_BOOST_V))),
                     self.params.ACCEL_MAX)
     use_comp = (force_valid and not self.prohibit_neg_calculation and request > 0.0 and
