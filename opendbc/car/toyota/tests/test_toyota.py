@@ -230,6 +230,13 @@ class TestToyotaTSSPTune(unittest.TestCase):
     self.assertAlmostEqual(cmd, 0.8)
     self.assertAlmostEqual(accel_net, 0.5)
 
+  def test_compensation_continuous_through_zero(self):
+    # no step in the command when LongControl's request crosses 0 (bucking in steady cruise)
+    up, _ = self._settle(0.01)
+    down, _ = self._settle(-0.01)
+    self.assertLess(abs(up - down), 0.03)
+    self.assertAlmostEqual(self._settle(0.1)[0], 0.1 + 0.3 * 0.1 / 0.5)
+
   def test_no_compensation_on_braking(self):
     cmd, _ = self._settle(-1.0)
     self.assertAlmostEqual(cmd, -1.0)

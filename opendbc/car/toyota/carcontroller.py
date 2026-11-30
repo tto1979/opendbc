@@ -38,6 +38,10 @@ MAX_USER_TORQUE = 500
 # TSS-P tune (dodgypilot's Prius PCM compensation): PCM neutral-force latch threshold
 COMPENSATORY_CALCULATION_THRESHOLD_V = [-0.2, -0.2, -0.05]  # m/s^2
 COMPENSATORY_CALCULATION_THRESHOLD_BP = [0., 20., 32.]  # m/s
+# TOP: the compensation fades in over positive requests 0 -> TSSP_COMP_BLEND, so the command stays continuous through 0.
+# Adding it in full on any positive request (dodgypilot) steps the command each time LongControl's request crosses 0,
+# a limit cycle in steady cruise (bucking).
+TSSP_COMP_BLEND = 0.5  # m/s^2
 
 # resume, lead, and lane lines hysteresis
 UI_HYSTERESIS_TIME = 1.  # seconds
@@ -160,7 +164,8 @@ class CarController(CarControllerBase):
       request = min(request, 0.0)
     use_comp = (force_valid and not self.prohibit_neg_calculation and request > 0.0 and
                 not CS.out.cruiseState.standstill and not inhibit_positive)
-    self.pcm_accel_compensation = neutral_accel if use_comp else 0.0
+    comp_scale = float(np.clip(request / TSSP_COMP_BLEND, 0.0, 1.0)) if use_comp else 0.0
+    self.pcm_accel_compensation = neutral_accel * comp_scale
     candidate = request + self.pcm_accel_compensation
     if request > 0.0:
       # cap positive growth with upstream's windup rate; the compensation can't flip the sign or delay braking
