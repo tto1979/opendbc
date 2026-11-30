@@ -166,9 +166,10 @@ class CarInterface(CarInterfaceBase):
     ret.minEnableSpeed = -1. if stop_and_go else MIN_ACC_SPEED
 
     # TOP: stopping/starting values moved to CarParamsTOP (see _get_params_top)
-    if (top_params & structs.TopFlags.ToyotaTSSPTune) and (ret.flags & ToyotaFlags.SMART_DSU):
-      ret.longitudinalTuning.kiBP = [0., 15.]
-      ret.longitudinalTuning.kiV = [1.6, 1.2]
+    # TOP: TSS-P tune + sDSU keeps LongControl's ki at 0 (upstream default, and what 0.11.1 effectively ran).
+    # kiV [1.6, 1.2] wound up while the PCM lagged big plan changes (Prius v rlogs: -1.2 then +1.0 m/s^2 of integral
+    # around a hard brake -> deeper brake, then a surge to 1.5 m/s^2 against a 0.7 plan). Launch strength comes from
+    # the TSS-P launch feedforward in carcontroller instead.
 
     if ret.flags & ToyotaFlags.TSS2:
       ret.flags |= ToyotaFlags.RAISED_ACCEL_LIMIT.value

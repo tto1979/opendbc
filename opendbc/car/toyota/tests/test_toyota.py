@@ -2,7 +2,7 @@ import unittest
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus
-from opendbc.car.structs import CarControl, CarParams, CarState
+from opendbc.car.structs import CarControl, CarParams, CarState, TopFlags
 from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.toyota.fingerprints import FW_VERSIONS
 from opendbc.car.toyota.carcontroller import CarController
@@ -257,3 +257,37 @@ class TestToyotaTSSPTune(unittest.TestCase):
 
   def test_inactive(self):
     self.assertEqual(self._settle(0.5, long_active=False), (0.0, 0.0))
+
+  def test_launch_feedforward(self):
+    # TSS-P: positive requests scaled by 1.3 at 0 m/s, 1.15 at 5 m/s, none from 10 m/s
+    self.CS.pcm_accel_net_valid = False
+    for v_ego, expected in ((0., 0.5 * 1.3), (5., 0.5 * 1.15), (10., 0.5), (25., 0.5)):
+      self.CS.out.vEgo = v_ego
+      cmd, accel_net = self._settle(0.5)
+      self.assertAlmostEqual(cmd, expected, places=5)
+      self.assertAlmostEqual(accel_net, 0.5)  # ACCEL_CMD_ALT stays LongControl's request
+
+  def test_launch_feedforward_limits(self):
+    self.CS.pcm_accel_net_valid = False
+    self.CS.out.vEgo = 0.
+    self.assertAlmostEqual(self._settle(-1.0)[0], -1.0)  # never on braking
+    self.assertLessEqual(self._settle(0.5, stopping=True)[0], 0.0)
+    self.assertLessEqual(self._settle(1.9)[0], self.CC_.params.ACCEL_MAX)
+
+  def test_no_launch_feedforward_on_tss2(self):
+    CP = CarInterface.get_non_essential_params(CAR.TOYOTA_RAV4_TSS2)
+    CP.flags |= ToyotaFlags.TSSP_TUNE.value
+    self.CC_ = CarController(DBC[CP.carFingerprint], CP)
+    self.CS.pcm_accel_net_valid = False
+    self.CS.out.vEgo = 0.
+    self.assertAlmostEqual(self._settle(0.5)[0], 0.5)
+
+  def test_sdsu_tune_keeps_longcontrol_ki_zero(self):
+    # TSS-P tune + sDSU: no LongControl integral (it wound up on the PCM lag and surged after hard brakes)
+    fingerprint = {i: {} for i in range(8)}
+    fingerprint[0][0x2FF] = 8
+    CP = CarInterface.get_params(CAR.TOYOTA_PRIUS_V, fingerprint, [], False, False, TopFlags.ToyotaTSSPTune, False)
+    self.assertTrue(CP.flags & ToyotaFlags.SMART_DSU)
+    self.assertTrue(CP.flags & ToyotaFlags.TSSP_TUNE)
+    self.assertEqual(list(CP.longitudinalTuning.kiV), [0.])
+    self.assertAlmostEqual(CarInterface.get_params_top(CP, TopFlags.ToyotaTSSPTune).stoppingDecelRate, 0.25)
