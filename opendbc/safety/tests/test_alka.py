@@ -78,6 +78,36 @@ class TestALKAToyota(unittest.TestCase):
       self.assertFalse(self._tx(self._torque_cmd_msg(t)))
 
 
+class TestALKAHonda(unittest.TestCase):
+  """Honda's own STEERING_CONTROL check in honda.h, skipped under ALKA (lateral.h limits don't cover it)."""
+  TX_MSGS: list[list[int]] = []
+
+  def setUp(self):
+    self.packer = CANPackerSafety("honda_civic_touring_2016_can_generated")
+    self.safety = libsafety_py.libsafety
+    self.safety.set_safety_hooks(CarParams.SafetyModel.hondaNidec, 0)
+    self.safety.init_tests()
+
+  def _tx(self, msg):
+    return self.safety.safety_tx_hook(msg)
+
+  def _honda_steer_msg(self, steer):
+    return self.packer.make_can_msg_safety("STEERING_CONTROL", 0, {"STEER_TORQUE": steer})
+
+  def test_honda_alka_allows_steer_without_controls(self):
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self._honda_steer_msg(0x1000)))
+
+    self.safety.set_alternative_experience(ALTERNATIVE_EXPERIENCE.ALKA)
+    self.assertTrue(self._tx(self._honda_steer_msg(0x1000)))
+
+  def test_honda_steer_only_alka_bit(self):
+    self.safety.set_alternative_experience(ALT_EXP_NOT_ALKA)
+    self.safety.set_controls_allowed(False)
+    self.assertTrue(self._tx(self._honda_steer_msg(0)))
+    self.assertFalse(self._tx(self._honda_steer_msg(0x1000)))
+
+
 class TestALKATesla(unittest.TestCase):
   """Angle steering with the vehicle model limits (lateral.h steer_angle_cmd_checks_vm)."""
   TX_MSGS: list[list[int]] = []
