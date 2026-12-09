@@ -180,7 +180,11 @@ class TestSafetyConfigs(unittest.TestCase):
           continue
         configs.add(cfg.rx_checks)
         for m in (m for i in range(cfg.rx_checks_len) for m in cfg.rx_checks[i].msg if m.addr != 0):
-          self.assertGreaterEqual(m.frequency, 10, f"{mode=} {m.addr=:#x}: 10Hz minimum for safety signals")
+          # TOP: unsupported-DSU Toyotas (Lexus IS/RC) take the ACC main switch for ALKA from DSU_CRUISE (0x365), which
+          # the DSU only sends at 5Hz. RX checks lag after a fixed 1s (safety.h tick_copy), so 0x365 trips after 5 missed
+          # messages instead of 10. Accepted to keep the main switch's RX check; nothing else may go under 10Hz.
+          min_frequency = 5 if (mode == CarParams.SafetyModel.toyota and m.addr == 0x365) else 10
+          self.assertGreaterEqual(m.frequency, min_frequency, f"{mode=} {m.addr=:#x}: {min_frequency}Hz minimum for safety signals")
           self.assertTrue(m.ignore_checksum or (hooks.get_checksum != ffi.NULL and hooks.compute_checksum != ffi.NULL))
           self.assertEqual(m.ignore_counter, m.max_counter == 0)
           self.assertTrue(m.ignore_counter or hooks.get_counter != ffi.NULL)

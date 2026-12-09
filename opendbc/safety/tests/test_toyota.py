@@ -19,6 +19,9 @@ TOYOTA_COMMON_LONG_TX_MSGS = [[0x283, 0], [0x2E6, 0], [0x2E7, 0], [0x33E, 0], [0
 
 UNSUPPORTED_DSU = ToyotaSafetyFlags.UNSUPPORTED_DSU_CAR
 
+# an otherwise unused experience bit next to ALLOW_AEB's: the brake hold must only follow ALLOW_AEB itself
+AEB_NEIGHBOUR_ALT_EXP = 1
+
 
 class TestToyotaSafetyBase(common.CarSafetyTest, common.LongitudinalAccelSafetyTest):
 
@@ -177,14 +180,22 @@ class TestToyotaSafetyBase(common.CarSafetyTest, common.LongitudinalAccelSafetyT
         self._rx(acc_off_msg)
       self.assertFalse(self._tx(aeb_msg), "AEB message should be blocked when ACC main is off")
 
+      # Without ALLOW_AEB (also with only some other bit set) the brake hold rule doesn't apply
+      self._rx(self._speed_msg(10))
+      self._rx(self._user_gas_msg(True))
+      for alt_exp in (ALTERNATIVE_EXPERIENCE.DEFAULT, AEB_NEIGHBOUR_ALT_EXP):
+        self.safety.set_alternative_experience(alt_exp)
+        self.assertTrue(self._tx(aeb_msg), f"AEB message should not be brake hold gated with {alt_exp=}")
+
   def test_aeb_auto_brake_hold_fwd(self):
     """The camera's AEB message (0x344) is held back from the car only while the brake hold conditions are met"""
-    for allow_aeb, moving, gas_pressed, main_on in itertools.product((True, False), repeat=4):
-      self.safety.set_alternative_experience(ALTERNATIVE_EXPERIENCE.ALLOW_AEB if allow_aeb else ALTERNATIVE_EXPERIENCE.DEFAULT)
+    alt_exps = (ALTERNATIVE_EXPERIENCE.ALLOW_AEB, ALTERNATIVE_EXPERIENCE.DEFAULT, AEB_NEIGHBOUR_ALT_EXP)
+    for alt_exp, moving, gas_pressed, main_on in itertools.product(alt_exps, (True, False), (True, False), (True, False)):
+      self.safety.set_alternative_experience(alt_exp)
       self._rx(self._speed_msg(10 if moving else 0))
       self._rx(self._user_gas_msg(gas_pressed))
       self._rx(self._acc_state_msg(main_on))
-      hold = allow_aeb and not moving and not gas_pressed and main_on
+      hold = alt_exp == ALTERNATIVE_EXPERIENCE.ALLOW_AEB and not moving and not gas_pressed and main_on
 
       for bus in (0, 2):
         for addr in (0x344, 0x345):
@@ -192,7 +203,7 @@ class TestToyotaSafetyBase(common.CarSafetyTest, common.LongitudinalAccelSafetyT
           if addr in self.FWD_BLACKLISTED_ADDRS.get(bus, []) or (hold and bus == 2 and addr == 0x344):
             fwd_bus = -1
           self.assertEqual(fwd_bus, self.safety.safety_fwd_hook(bus, addr),
-                           f"{addr=:#x} {bus=} {allow_aeb=} {moving=} {gas_pressed=} {main_on=}")
+                           f"{addr=:#x} {bus=} {alt_exp=} {moving=} {gas_pressed=} {main_on=}")
 
   def test_block_aeb(self):
     for controls_allowed in (True, False):
