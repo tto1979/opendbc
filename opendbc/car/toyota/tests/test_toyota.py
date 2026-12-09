@@ -183,7 +183,7 @@ class TestToyotaRadarStatus(unittest.TestCase):
     msgs += [packer.make_can_msg(addr, 1, {}) for addr in RI.RADAR_A_MSGS + RI.RADAR_B_MSGS]
     rr = None
     for t in range(10):
-      rr = RI.update([(int(t * 5e7), [(addr, dat, bus) for addr, dat, bus in msgs])]) or rr
+      rr = RI.update([(int(t * 5e7), msgs)]) or rr
     assert rr is not None
     return rr.errors
 
@@ -207,7 +207,9 @@ class TestToyotaTSSPTune(unittest.TestCase):
     self.CC_ = CarController(DBC[CP.carFingerprint], CP)
 
     class FakeCS:
-      pass
+      out: CarState
+      pcm_accel_net: float
+      pcm_accel_net_valid: bool
     self.CS = FakeCS()
     self.CS.out = CarState(vEgo=10., canValid=True)
     self.CS.pcm_accel_net = 0.3

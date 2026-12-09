@@ -307,6 +307,7 @@ class CarInterfaceBase(ABC):
     return self.CC.update(c, self.CS, now_nanos)
 
   def get_ff_nn(self, x):
+    assert self.lat_torque_nn_model is not None, "get_ff_nn needs a loaded NNFF model"
     return self.lat_torque_nn_model.evaluate(x)
 
   def initialize_lat_torque_nn(self, car, eps_firmware):

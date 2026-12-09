@@ -114,6 +114,9 @@ class TestToyotaSafetyBase(common.CarSafetyTest, common.LongitudinalAccelSafetyT
       (not is_stock_longitudinal, b"\x42\x02\x21\x69\x00\x00\x00\x00"),   # 0x69210242 poll right BSM status
       (not is_stock_longitudinal, b"\x40\x05\x30\x11\x00\x40\x00\x00"),
       (not is_stock_longitudinal, b"\x40\x05\x30\x11\x00\x80\x00\x00"),
+      # the same requests with anything else in the upper four bytes stay blocked
+      (False, b"\x41\x21\x00\x10\x01\x00\x00\x00"),   # disable left BSM debug, non-zero tail
+      (False, b"\x40\x05\x30\x11\x00\x20\x00\x00"),   # door lock request, neither lock nor unlock
     ]
 
     for should_tx, msg in top_valid_uds_msgs:
