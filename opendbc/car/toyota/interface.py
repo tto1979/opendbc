@@ -209,6 +209,16 @@ class CarInterface(CarInterfaceBase):
     if top_params & structs.TopFlags.ToyotaDriveMode:
       ret.flags |= ToyotaFlags.DRIVE_MODE.value
 
+    # sng-t experiment, only acted on for sDSU NO_STOP_TIMER TSS-P cars (see CarController)
+    if top_params & structs.TopFlags.ToyotaSngTestRS:
+      ret.flags |= ToyotaFlags.SNG_TEST_RS.value
+
+    if top_params & structs.TopFlags.ToyotaSngTestLVS:
+      ret.flags |= ToyotaFlags.SNG_TEST_LVS.value
+
+    if top_params & structs.TopFlags.ToyotaSngTestEarly:
+      ret.flags |= ToyotaFlags.SNG_TEST_EARLY.value
+
     return ret
 
   @staticmethod

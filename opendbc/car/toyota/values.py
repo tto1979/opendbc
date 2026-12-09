@@ -92,6 +92,10 @@ class ToyotaFlags(IntFlag):
   EXPERIMENTAL_MODE = 2 ** 22
   DRIVE_MODE = 2 ** 23
   SMART_DSU = 2 ** 24  # TOP: was 2, upstream now uses 2 for HAS_BSM
+  # TOP sng-t experiment (SngTestMode param): standstill handshake on sDSU cars whose PCM holds by itself at a stop
+  SNG_TEST_RS = 2 ** 25   # RELEASE_STANDSTILL=0 while openpilot holds the car, back to 1 when it pulls away
+  SNG_TEST_LVS = 2 ** 26  # LEAD_VEHICLE_STOPPED=1 while holding behind a lead, back to 0 when pulling away
+  SNG_TEST_EARLY = 2 ** 27  # start holding them while still rolling under 0.5 m/s and braking, before the PCM's own hold
 
 
 def dbc_dict(pt, radar):

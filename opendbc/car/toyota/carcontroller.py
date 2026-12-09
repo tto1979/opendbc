@@ -18,6 +18,10 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 SteerControlType = structs.CarParams.SteerControlType
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 
+# TOP sng-t experiment (SNG_TEST_EARLY): rolling slower than this and braking harder than this counts as stopping
+SNG_TEST_EARLY_SPEED = 0.5    # m/s
+SNG_TEST_EARLY_ACCEL = -0.1   # m/s^2
+
 # The up limit allows the brakes/gas to unwind quickly leaving a stop,
 # the down limit roughly matches the rate of ACCEL_NET, reducing PCM compensation windup
 ACCEL_WINDUP_LIMIT = 4.0 * DT_CTRL * 3  # m/s^2 / frame
@@ -133,6 +137,22 @@ class CarController(CarControllerBase):
     self.ToyotaTune = self.CP.flags & ToyotaFlags.TSSP_TUNE.value
     self._reverse_acc_change = self.CP.flags & ToyotaFlags.REVERSE_ACC_CHANGE.value
     self.topsng = self.CP.flags & ToyotaFlags.TSSP_SNG.value
+
+    # TOP sng-t experiment. On sDSU NO_STOP_TIMER TSS-P cars (Prius v) the PCM enters its hold by itself at a stop
+    # (PCM_CRUISE CRUISE_STATE 7, PCM_CRUISE_SM 11: cluster ACC lamp off) although openpilot never asks for it. openpilot
+    # can pull away from that hold, but the PCM stays in 7 while driving: the lamp stays off and the stalk can't change
+    # the set speed until the driver presses the gas (7 -> 8 at once). Prius v rlogs 00000007--25e32566ad, 0000000f--29.
+    # Test whether mimicking the stock DSU's standstill handshake makes the PCM leave the hold by itself on the launch:
+    # while openpilot holds the car at a stop send RELEASE_STANDSTILL=0 and/or LEAD_VEHICLE_STOPPED=1 (lead visible),
+    # and drop both on the frame openpilot wants to pull away. openpilot only reaches `stopping` at ~0.25 m/s, about when
+    # the PCM has already entered its hold (0000000f--29: PCM 7 at 1743.86, stopping at 1744.22); SNG_TEST_EARLY starts
+    # the request while still rolling under SNG_TEST_EARLY_SPEED and braking, so the PCM sees it before its own hold.
+    sng_test_car = bool(self.CP.flags & ToyotaFlags.SMART_DSU) and bool(self.CP.flags & ToyotaFlags.NO_STOP_TIMER) and \
+                   not (self.CP.flags & ToyotaFlags.TSS2)
+    self.sng_test_rs = sng_test_car and bool(self.CP.flags & ToyotaFlags.SNG_TEST_RS)
+    self.sng_test_lvs = sng_test_car and bool(self.CP.flags & ToyotaFlags.SNG_TEST_LVS)
+    self.sng_test_early = sng_test_car and bool(self.CP.flags & ToyotaFlags.SNG_TEST_EARLY)
+    self.lead_vehicle_stopped = False
     self.toyota_bsm = self.CP.flags & ToyotaFlags.BSM.value
     self.blindspot_debug_enabled_left = False
     self.blindspot_debug_enabled_right = False
@@ -349,6 +369,13 @@ class CarController(CarControllerBase):
 
     self.standstill_req = self._standstill_req and not (self.CP.flags & ToyotaFlags.NO_STOP_TIMER) and not self.topsng
 
+    # sng-t experiment: hold the request while openpilot holds the car at a stop, release it when it wants to go
+    sng_hold = CC.longActive and (stopping or (self.sng_test_early and CS.out.vEgo < SNG_TEST_EARLY_SPEED and
+                                               actuators.accel < SNG_TEST_EARLY_ACCEL))
+    if self.sng_test_rs and sng_hold:
+      self.standstill_req = True
+    self.lead_vehicle_stopped = self.sng_test_lvs and sng_hold and hud_control.leadVisible
+
     # AleSato's Automatic Brake Hold
     if self.CP.flags & ToyotaFlags.AUTO_BRAKE_HOLD.value and (self.CP.flags & ToyotaFlags.TSS2 and not self.CP.flags & ToyotaFlags.RADAR_ACC) \
        and not (self.CP.flags & ToyotaFlags.SECOC.value) and (self.CP.flags & ToyotaFlags.HYBRID.value) and self.frame % 2 == 0:
@@ -453,7 +480,8 @@ class CarController(CarControllerBase):
 
         main_accel_cmd = 0. if self.CP.flags & ToyotaFlags.SECOC.value else pcm_accel_cmd
         can_sends.append(toyotacan.create_accel_command(self.packer,  main_accel_cmd, accel_net, pcm_cancel_cmd, self.permit_braking, self.standstill_req,
-                                                        self.lead or CS.out.vEgo < 12., CS.acc_type, fcw_alert, self.distance_button, reverse_acc))
+                                                        self.lead or CS.out.vEgo < 12., CS.acc_type, fcw_alert, self.distance_button, reverse_acc,
+                                                        lead_vehicle_stopped=self.lead_vehicle_stopped))
         if self.CP.flags & ToyotaFlags.SECOC.value:
           acc_cmd_2 = toyotacan.create_accel_command_2(self.packer, pcm_accel_cmd)
           acc_cmd_2 = add_mac(self.secoc_key,

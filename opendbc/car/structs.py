@@ -31,6 +31,9 @@ class TopFlags:
   ToyotaAutoBrakeHold = 2 ** 9
   ToyotaExperimentalMode = 2 ** 10
   ToyotaDriveMode = 2 ** 11
+  ToyotaSngTestRS = 2 ** 12   # sng-t experiment
+  ToyotaSngTestLVS = 2 ** 13  # sng-t experiment
+  ToyotaSngTestEarly = 2 ** 14  # sng-t experiment
 
 
 # TOP-only state and params, kept out of car.capnp so its ordinals stay in sync with upstream.
