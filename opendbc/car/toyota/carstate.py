@@ -6,7 +6,7 @@ from opendbc.car import Bus, DT_CTRL, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.common.filter_simple import FirstOrderFilter
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.toyota.values import ToyotaFlags, CAR, DBC, STEER_THRESHOLD, EPS_SCALE
+from opendbc.car.toyota.values import ToyotaFlags, CAR, DBC, STEER_THRESHOLD, EPS_SCALE, auto_brakehold_supported
 from opendbc.car.toyota.top_mass import get_mass
 
 ButtonType = structs.CarState.ButtonEvent.Type
@@ -325,8 +325,7 @@ class CarState(CarStateBase):
     ret.buttonEvents = buttonEvents
 
     # Automatic BrakeHold
-    if self.AutomaticBrakeHold and (self.CP.flags & ToyotaFlags.TSS2 and not self.CP.flags & ToyotaFlags.RADAR_ACC) \
-       and (self.CP.flags & ToyotaFlags.HYBRID.value) and not (self.CP.flags & ToyotaFlags.SECOC.value):
+    if self.AutomaticBrakeHold and auto_brakehold_supported(self.CP.flags):
       self.stock_aeb = copy.copy(cp_cam.vl["PRE_COLLISION_2"])
       self.brakehold_condition_satisfied = ret.standstill and ret.cruiseState.available and not ret.gasPressed and not \
                                            ret.cruiseState.enabled and (ret.gearShifter not in (self.GearShifter.reverse,

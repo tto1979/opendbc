@@ -9,7 +9,7 @@ from opendbc.car.common.pid import PIDController
 from opendbc.car.secoc import add_mac, build_sync_mac
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.toyota import toyotacan
-from opendbc.car.toyota.values import CAR, STATIC_DSU_MSGS, CarControllerParams, ToyotaFlags
+from opendbc.car.toyota.values import CAR, STATIC_DSU_MSGS, CarControllerParams, ToyotaFlags, auto_brakehold_supported
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.can import CANPacker
 
@@ -350,8 +350,7 @@ class CarController(CarControllerBase):
     self.standstill_req = self._standstill_req and not (self.CP.flags & ToyotaFlags.NO_STOP_TIMER) and not self.topsng
 
     # AleSato's Automatic Brake Hold
-    if self.CP.flags & ToyotaFlags.AUTO_BRAKE_HOLD.value and (self.CP.flags & ToyotaFlags.TSS2 and not self.CP.flags & ToyotaFlags.RADAR_ACC) \
-       and not (self.CP.flags & ToyotaFlags.SECOC.value) and (self.CP.flags & ToyotaFlags.HYBRID.value) and self.frame % 2 == 0:
+    if self.CP.flags & ToyotaFlags.AUTO_BRAKE_HOLD.value and auto_brakehold_supported(self.CP.flags) and self.frame % 2 == 0:
       if CS.out_top.brakeholdGovernor:
         can_sends.append(toyotacan.create_brakehold_command(self.packer, {}, True if self.frame % 730 < 727 else False))
       else:

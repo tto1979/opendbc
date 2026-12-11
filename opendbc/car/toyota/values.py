@@ -94,6 +94,13 @@ class ToyotaFlags(IntFlag):
   SMART_DSU = 2 ** 24  # TOP: was 2, upstream now uses 2 for HAS_BSM
 
 
+def auto_brakehold_supported(flags: int) -> bool:
+  """TOP: AleSato's automatic brakehold is for TSS2 hybrids whose camera does ACC (not radar ACC), without SecOC.
+  openpilot's card.py (panda's ALLOW_AEB), carstate (the hold condition) and carcontroller (sending 0x344) all go by
+  this: with one of them on a different car set, the camera's AEB gets blocked and nothing holds the brakes, or both send."""
+  return bool(flags & ToyotaFlags.TSS2) and bool(flags & ToyotaFlags.HYBRID) and \
+    not (flags & (ToyotaFlags.RADAR_ACC | ToyotaFlags.SECOC))
+
 def dbc_dict(pt, radar):
   return {Bus.pt: pt, Bus.radar: radar}
 
