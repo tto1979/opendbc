@@ -9,7 +9,7 @@ from opendbc.car.toyota.carcontroller import CarController
 from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.radar_interface import RadarInterface
 from opendbc.car.toyota.values import CAR, DBC, ToyotaFlags, FW_QUERY_CONFIG, PLATFORM_CODE_ECUS, \
-                                                  FUZZY_EXCLUDED_PLATFORMS, get_platform_codes
+                                                  FUZZY_EXCLUDED_PLATFORMS, get_platform_codes, auto_brakehold_supported
 from opendbc.testing import fuzzy_test
 
 Ecu = CarParams.Ecu
@@ -28,6 +28,14 @@ class TestToyotaInterfaces(unittest.TestCase):
   def test_car_flags(self):
     # Angle and radar-ACC cars are always TSS2 cars
     assert not (cars_with(ToyotaFlags.ANGLE_CONTROL | ToyotaFlags.RADAR_ACC) - cars_with(ToyotaFlags.TSS2))
+
+  def test_auto_brakehold_cars(self):
+    # TOP: AleSato's automatic brakehold is for TSS2 hybrids whose camera does ACC, without SecOC
+    F = ToyotaFlags
+    assert auto_brakehold_supported(F.TSS2 | F.HYBRID)
+    assert auto_brakehold_supported(F.TSS2 | F.HYBRID | F.AUTO_BRAKE_HOLD | F.HAS_BSM)
+    for flags in (0, F.TSS2, F.HYBRID, F.TSS2 | F.HYBRID | F.RADAR_ACC, F.TSS2 | F.HYBRID | F.SECOC):
+      assert not auto_brakehold_supported(flags), flags
 
   def test_lta_platforms(self):
     # At this time, only RAV4 2023 is expected to use LTA/angle control
