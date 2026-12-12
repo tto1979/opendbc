@@ -185,7 +185,11 @@ def get_nn_model_path(car, eps_firmware) -> tuple[str | None, str | None, bool, 
   def check_nn_path(check_model):
     model_path = None
     max_similarity = -1.0
-    for f in os.listdir(TORQUE_NN_MODEL_PATH):
+    try:
+      files = os.listdir(TORQUE_NN_MODEL_PATH)
+    except OSError:  # TOP: no lat_models: no model, not a car interface that fails to build
+      return None, max_similarity
+    for f in files:
       if f.endswith(".json"):
         model = f.replace(".json", "").replace(f"{TORQUE_NN_MODEL_PATH}/", "")
         similarity_score = similarity(model, check_model)
@@ -211,8 +215,11 @@ def get_nn_model_path(car, eps_firmware) -> tuple[str | None, str | None, bool, 
         max_similarity = 0.0
     return model_path, max_similarity
 
-  with open(TORQUE_SUBSTITUTE_PATH, 'rb') as f:
-    sub = tomllib.load(f)
+  try:
+    with open(TORQUE_SUBSTITUTE_PATH, 'rb') as f:
+      sub = tomllib.load(f)
+  except (OSError, tomllib.TOMLDecodeError):
+    sub = {}
   sub_candidate = sub.get(car, car)
 
   best_model = None
@@ -275,7 +282,9 @@ class CarInterfaceBase(ABC):
     self.CP = CP
     self.CP_TOP = structs.CarParamsTOP()  # set by get_car() via get_params_top()
     eps_firmware = str(next((fw.fwVersion for fw in CP.carFw if fw.ecu == "eps"), ""))
-    self.has_lateral_torque_nn = self.initialize_lat_torque_nn(CP.carFingerprint, eps_firmware) and bool(top_params & structs.TopFlags.NNFF)
+    # TOP: the NN model only with NNFF on: searching the lat_models and loading one for every car was wasted otherwise
+    self.lat_torque_nn_model, self.nn_model_name, self.nn_exact_match, self.nn_similarity = None, None, False, 0.0
+    self.has_lateral_torque_nn = bool(top_params & structs.TopFlags.NNFF) and self.initialize_lat_torque_nn(CP.carFingerprint, eps_firmware)
 
     self.frame = 0
     self.v_ego_cluster_seen = False
@@ -349,7 +358,8 @@ class CarInterfaceBase(ABC):
     cls._get_params_top(ret, CP, top_params)
     ret.twilsoncoNNFF = bool(top_params & structs.TopFlags.NNFF)
 
-    if CP.lateralTuning.which() == 'torque':
+    # TOP: the model's name is for NNFF (nnff_active, its alert): looked up only with it on
+    if ret.twilsoncoNNFF and CP.lateralTuning.which() == 'torque':
       eps_firmware = str(next((fw.fwVersion for fw in CP.carFw if fw.ecu == "eps"), ""))
       model_path, model_name, exact_match, similarity_score = get_nn_model_path(CP.carFingerprint, eps_firmware)
 
