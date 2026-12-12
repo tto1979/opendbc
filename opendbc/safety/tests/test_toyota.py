@@ -180,12 +180,81 @@ class TestToyotaSafetyBase(common.CarSafetyTest, common.LongitudinalAccelSafetyT
         self._rx(acc_off_msg)
       self.assertFalse(self._tx(aeb_msg), "AEB message should be blocked when ACC main is off")
 
+      # TOP: not with the brake pedal pressed (the camera's own then goes through), nor on lagging RX checks
+      self._rx(self._acc_state_msg(True))
+      self.assertTrue(self._tx(aeb_msg))
+      self._rx(self._user_brake_msg(True))
+      self.assertFalse(self._tx(aeb_msg), "AEB message should be blocked when the brake is pressed")
+      self._rx(self._user_brake_msg(False))
+      self.assertTrue(self._tx(aeb_msg))
+      self.safety.set_rx_checks_received(0, 2_000_000)
+      self.safety.safety_tick()
+      self.assertFalse(self._tx(aeb_msg), "AEB message should be blocked on lagging RX checks")
+      self.safety.set_rx_checks_received(-1, 0)
+      self.safety.safety_tick()
+      self.assertTrue(self._tx(aeb_msg))
+
       # Without ALLOW_AEB (also with only some other bit set) the brake hold rule doesn't apply
       self._rx(self._speed_msg(10))
       self._rx(self._user_gas_msg(True))
       for alt_exp in (ALTERNATIVE_EXPERIENCE.DEFAULT, AEB_NEIGHBOUR_ALT_EXP):
         self.safety.set_alternative_experience(alt_exp)
         self.assertTrue(self._tx(aeb_msg), f"AEB message should not be brake hold gated with {alt_exp=}")
+
+  def _brakehold_ready(self):
+    self.safety.set_alternative_experience(ALTERNATIVE_EXPERIENCE.ALLOW_AEB)
+    self.safety.set_rx_checks_received(-1, 0)
+    self.safety.safety_tick()
+    self._rx(self._speed_msg(0))
+    self._rx(self._user_gas_msg(False))
+    self._rx(self._user_brake_msg(False))
+    self._rx(self._acc_state_msg(True))
+    if not self.safety.get_acc_main_on():  # the SecOC DBC's PCM_CRUISE_2 differs, MAIN_ON is bit 15 as in test_aeb_auto_brake_hold
+      self._rx(libsafety_py.make_CANPacket(0x1D3, 0, b"\x00\x80\x00\x00\x00\x00\x00\x00"))
+    self.assertTrue(self.safety.get_acc_main_on())
+
+  def test_aeb_auto_brake_hold_decel(self):
+    # TOP: openpilot's AEB message asks no harder than the brake hold's -2 m/s^2 (PRE_COLLISION_2.DSS1GDRV)
+    if [0x344, 0] not in self.TX_MSGS:  # stock longitudinal, SecOC
+      return
+    self._brakehold_ready()
+    for raw, should_tx in ((-20, True), (-21, False), (-50, False), (-512, False), (0, True), (10, True), (511, True)):
+      # DSS1GDRV: 10 bit signed, 0.1 m/s^2, big endian from bit 7 (all of byte 0, the top two bits of byte 1); PBRTRGR set
+      raw10 = raw & 0x3FF
+      msg = libsafety_py.make_CANPacket(0x344, 0, bytes([raw10 >> 2, (raw10 & 0x3) << 6, 0, 0, 0x80, 0, 0, 0]))
+      self.assertEqual(should_tx, self._tx(msg), f"{raw=}")
+
+  def test_aeb_auto_brake_hold_fwd_inputs(self):
+    # TOP: the camera's AEB message goes through while the brake is pressed or an RX check lags
+    for brake, rx_valid in itertools.product((False, True), (True, False)):
+      self._brakehold_ready()
+      self._rx(self._user_brake_msg(brake))
+      self.safety.set_rx_checks_received(-1 if rx_valid else 0, 0 if rx_valid else 2_000_000)
+      self.safety.safety_tick()
+      hold = not brake and rx_valid
+      self.assertEqual(-1 if hold else self.FWD_BUS_LOOKUP.get(2, -1), self.safety.safety_fwd_hook(2, 0x344), f"{brake=} {rx_valid=}")
+
+  def test_acc_main_one_source(self):
+    # TOP: the ACC main switch comes from PCM_CRUISE_2, or DSU_CRUISE on unsupported-DSU cars, never from the other one:
+    # only the messages in the car's RX checks reach toyota_rx_hook (safety.h rx_hook_copy)
+    unsupported_dsu = isinstance(self, (TestToyotaUnsupportedDSUCarSafety, TestToyotaAltBrakeUnsupportedDSUCarSafety))
+    other = "PCM_CRUISE_2" if unsupported_dsu else "DSU_CRUISE"
+    for main_on in (True, False, True):
+      self._rx(self._acc_state_msg(main_on))
+      self.assertEqual(main_on, self.safety.get_acc_main_on())
+      self._rx(self.packer.make_can_msg_safety(other, 0, {"MAIN_ON": not main_on}))
+      self.assertEqual(main_on, self.safety.get_acc_main_on(), other)
+
+  def test_acc_main_unsupported_dsu_flag_needs_lka(self):
+    # TOP: the unsupported-DSU flag picks DSU_CRUISE only where the RX checks have it, LKA without SecOC: elsewhere it's
+    # PCM_CRUISE_2's, as DSU_CRUISE doesn't reach the hook
+    for flags in (ToyotaSafetyFlags.LTA, ToyotaSafetyFlags.SECOC):
+      self.safety.set_safety_hooks(CarParams.SafetyModel.toyota, self.EPS_SCALE | flags | UNSUPPORTED_DSU)
+      for main_on in (True, False):
+        self._rx(self.packer.make_can_msg_safety("PCM_CRUISE_2", 0, {"MAIN_ON": main_on}))
+        self.assertEqual(main_on, self.safety.get_acc_main_on(), flags)
+        self._rx(self.packer.make_can_msg_safety("DSU_CRUISE", 0, {"MAIN_ON": not main_on}))
+        self.assertEqual(main_on, self.safety.get_acc_main_on(), flags)
 
   def test_aeb_auto_brake_hold_fwd(self):
     """The camera's AEB message (0x344) is held back from the car only while the brake hold conditions are met"""

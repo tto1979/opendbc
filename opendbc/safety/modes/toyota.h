@@ -112,6 +112,15 @@ static bool toyota_get_quality_flag_valid(const CANPacket_t *msg) {
   return valid;
 }
 
+// TOP: AleSato's automatic brakehold sends its AEB message (0x344) in place of the camera's while stopped with the ACC
+// main switch on and no gas or brake pedal, and only on fresh values: not while an RX check lags or is invalid
+static const int TOYOTA_BRAKEHOLD_MAX_DECEL = -20;  // DSS1GDRV -2 m/s^2, what the brakehold asks for
+
+static bool toyota_brakehold_allowed(void) {
+  return ((safety_setup.alternative_experience & ALT_EXP_ALLOW_AEB) != 0) && !safety.vehicle_moving && safety.acc_main_on &&
+         !safety.gas_pressed && !safety.brake_pressed && !safety.safety_rx_checks_invalid;
+}
+
 static void toyota_rx_hook(const CANPacket_t *msg) {
   // get eps motor torque (0.66 factor in dbc)
   if (msg_matches(msg, 0x260U, 0U)) {
@@ -364,9 +373,11 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
     }
   }
 
-  // TOP: AleSato's automatic brakehold, AEB only allowed while stopped with ACC main on and no gas
+  // TOP: AleSato's automatic brakehold, openpilot's AEB message only while holding, and no harder than the hold's own
   if (msg_matches(msg, 0x344U, 0U) && ((safety_setup.alternative_experience & ALT_EXP_ALLOW_AEB) != 0)) {
-    if (safety.vehicle_moving || safety.gas_pressed || !safety.acc_main_on) {
+    // PRE_COLLISION_2.DSS1GDRV, 0.1 m/s^2
+    int dss1gdrv = to_signed(GET_BYTES_BE(msg, 0, 2) >> 6, 10);
+    if (!toyota_brakehold_allowed() || (dss1gdrv < TOYOTA_BRAKEHOLD_MAX_DECEL)) {
       tx = false;
     }
   }
@@ -518,9 +529,8 @@ static safety_config toyota_init(uint16_t param) {
 static bool toyota_fwd_hook(int bus_num, int addr) {
   bool block_msg = false;
   if (bus_num == 2) {
-    // Block the camera's AEB when stopped, openpilot sends it instead to hold the brakes
-    bool is_aeb_msg = ((addr == 0x344) && ((safety_setup.alternative_experience & ALT_EXP_ALLOW_AEB) != 0));
-    block_msg = (is_aeb_msg && !safety.vehicle_moving && safety.acc_main_on && !safety.gas_pressed);
+    // Block the camera's AEB while openpilot sends its own to hold the brakes
+    block_msg = (addr == 0x344) && toyota_brakehold_allowed();
   }
 
   return block_msg;
