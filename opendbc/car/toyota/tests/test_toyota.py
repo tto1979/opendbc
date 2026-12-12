@@ -1,7 +1,7 @@
 import unittest
 
 from opendbc.can import CANPacker
-from opendbc.car import Bus
+from opendbc.car import Bus, gen_empty_fingerprint
 from opendbc.car.structs import CarControl, CarParams, CarState, TopFlags
 from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.toyota.fingerprints import FW_VERSIONS
@@ -37,6 +37,22 @@ class TestToyotaInterfaces(unittest.TestCase):
     assert auto_brakehold_supported(F.TSS2 | F.HYBRID | F.AUTO_BRAKE_HOLD | F.HAS_BSM)
     for flags in (0, F.TSS2, F.HYBRID, F.TSS2 | F.HYBRID | F.RADAR_ACC, F.TSS2 | F.HYBRID | F.SECOC):
       assert not auto_brakehold_supported(flags), flags
+
+  def test_enable_dsu_needs_dsu_off_the_bus(self):
+    # TOP: openpilot takes over the DSU's longitudinal (enableDsu) only when the DSU neither answered the firmware query nor
+    # sends ACC_CONTROL (0x343) on the powertrain bus: a DSU that missed the query would be a second controller
+    car_fw = [CarParams.CarFw(ecu=Ecu.eps, fwVersion=b"8965B47023\x00\x00\x00\x00\x00\x00", address=0x7a1),
+              CarParams.CarFw(ecu=Ecu.engine, fwVersion=b"\x0230ZC2000\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00", address=0x7e0)]
+    dsu_fw = [*car_fw, CarParams.CarFw(ecu=Ecu.dsu, fwVersion=b"881514703100\x00\x00\x00\x00", address=0x791)]
+    for fw, acc_control, enable in ((car_fw, False, True), (car_fw, True, False), (dsu_fw, False, False), ([], False, False)):
+      fingerprint = gen_empty_fingerprint()
+      if acc_control:
+        fingerprint[0][0x343] = 8
+      fingerprint[2][0x343] = 8  # on the camera bus it's not the DSU
+      CP = CarInterface.get_params(CAR.TOYOTA_PRIUS, fingerprint, fw, False, False, 0, False)
+      self.assertEqual(enable, CP.enableDsu, f"{acc_control=} {[f.ecu for f in fw]}")
+      if acc_control:
+        self.assertFalse(CP.openpilotLongitudinalControl)
 
   def test_lta_platforms(self):
     # At this time, only RAV4 2023 is expected to use LTA/angle control

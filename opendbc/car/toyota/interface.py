@@ -10,6 +10,11 @@ from opendbc.car.interfaces import CarInterfaceBase
 SteerControlType = structs.CarParams.SteerControlType
 
 
+def dsu_on_bus(fingerprint) -> bool:
+  """TOP: the DSU's ACC_CONTROL on the powertrain bus while fingerprinting, before openpilot sends any"""
+  return 0x343 in fingerprint.get(0, {})
+
+
 class CarInterface(CarInterfaceBase):
   CarState = CarState
   CarController = CarController
@@ -53,7 +58,10 @@ class CarInterface(CarInterfaceBase):
 
     # In TSS2 cars, the camera does long control
     found_ecus = [fw.ecu for fw in car_fw]
-    ret.enableDsu = len(found_ecus) > 0 and Ecu.dsu not in found_ecus and not (ret.flags & (ToyotaFlags.NO_DSU | ToyotaFlags.UNSUPPORTED_DSU))
+    # TOP: also on the bus, not only in the firmware answers: a DSU that missed the query (or a stale cache) would
+    # still send ACC_CONTROL, and openpilot's on top of it is two longitudinal controllers
+    ret.enableDsu = len(found_ecus) > 0 and Ecu.dsu not in found_ecus and not (ret.flags & (ToyotaFlags.NO_DSU | ToyotaFlags.UNSUPPORTED_DSU)) \
+                    and not dsu_on_bus(fingerprint)
 
     if Ecu.hybrid in found_ecus:
       ret.flags |= ToyotaFlags.HYBRID.value
