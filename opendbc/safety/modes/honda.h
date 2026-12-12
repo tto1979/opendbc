@@ -229,10 +229,10 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   }
 
   // STEER: safety check
-  // TOP: ALKA (always on lateral) may steer while controls aren't allowed
-  const bool alka_enabled = (safety_setup.alternative_experience & ALT_EXP_ALKA) != 0;
-  if (!alka_enabled && ((msg->addr == 0xE4U) || (msg->addr == 0x194U))) {
-    if (!safety.controls_allowed) {
+  // TOP: ALKA (always on lateral) may steer while controls aren't allowed, with the ACC main switch on, openpilot steering
+  // and good RX checks (lateral.h). Like upstream, the torque and its rate are left to the EPS's own limits.
+  if ((msg->addr == 0xE4U) || (msg->addr == 0x194U)) {
+    if (!lateral_steering_allowed()) {
       bool steer_applied = (msg->data[0] | msg->data[1]) != 0U;
       if (steer_applied) {
         tx = false;

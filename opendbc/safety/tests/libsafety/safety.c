@@ -114,6 +114,10 @@ bool get_acc_main_on(void){
   return safety.acc_main_on;
 }
 
+void set_acc_main_on(bool c){
+  SAFETY_SET(acc_main_on, c);
+}
+
 float get_vehicle_speed_min(void){
   return safety.vehicle_speed.min / VEHICLE_SPEED_FACTOR;
 }
