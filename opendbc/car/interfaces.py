@@ -182,7 +182,7 @@ class FluxModel:
 
 
 def get_nn_model_path(car, eps_firmware) -> tuple[str | None, str | None, bool, float]:
-  def check_nn_path(check_model):
+  def check_nn_path(car, check_model):
     model_path = None
     max_similarity = -1.0
     try:
@@ -191,7 +191,11 @@ def get_nn_model_path(car, eps_firmware) -> tuple[str | None, str | None, bool, 
       return None, max_similarity
     for f in files:
       if f.endswith(".json"):
-        model = f.replace(".json", "").replace(f"{TORQUE_NN_MODEL_PATH}/", "")
+        model = f.removesuffix(".json")
+        # TOP: only this car's own models, the car alone or with an EPS firmware: the closest name could be another car
+        # (HYUNDAI_IONIQ_5 for HYUNDAI_IONIQ)
+        if model != car and not model.startswith(f"{car} b'"):
+          continue
         similarity_score = similarity(model, check_model)
         if similarity_score > max_similarity:
           max_similarity = similarity_score
@@ -201,18 +205,14 @@ def get_nn_model_path(car, eps_firmware) -> tuple[str | None, str | None, bool, 
   def check_candidate(car, eps_firmware):
     if len(eps_firmware) > 3:
       eps_firmware_clean = eps_firmware.replace("\\", "")
-      check_model = f"{car} {eps_firmware_clean}"
-    else:
-      check_model = car
+      model_path, max_similarity = check_nn_path(car, f"{car} {eps_firmware_clean}")
+      if model_path is not None and max_similarity >= 0.9:
+        return model_path, max_similarity
 
-    model_path, max_similarity = check_nn_path(check_model)
-
-    if car not in str(model_path or "") or 0.0 <= max_similarity < 0.9:
-      check_model = car
-      model_path, max_similarity = check_nn_path(check_model)
-      if car not in str(model_path or "") or 0.0 <= max_similarity < 0.9:
-        model_path = None
-        max_similarity = 0.0
+    # the car's model without a firmware
+    model_path, max_similarity = check_nn_path(car, car)
+    if model_path is None or max_similarity < 0.9:
+      return None, 0.0
     return model_path, max_similarity
 
   try:
