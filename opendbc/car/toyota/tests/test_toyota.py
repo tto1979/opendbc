@@ -10,7 +10,8 @@ from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.radar_interface import RadarInterface
 from opendbc.car.toyota.values import CAR, DBC, ToyotaFlags, FW_QUERY_CONFIG, PLATFORM_CODE_ECUS, \
                                                   FUZZY_EXCLUDED_PLATFORMS, get_platform_codes, match_fw_to_car_fuzzy, \
-                                                  auto_brakehold_supported
+                                                  auto_brakehold_supported, rsa_speed_limit
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.testing import fuzzy_test
 
 Ecu = CarParams.Ecu
@@ -53,6 +54,15 @@ class TestToyotaInterfaces(unittest.TestCase):
       self.assertEqual(enable, CP.enableDsu, f"{acc_control=} {[f.ecu for f in fw]}")
       if acc_control:
         self.assertFalse(CP.openpilotLongitudinalControl)
+
+  def test_rsa_speed_limit(self):
+    # TOP: the speed limit sign from Road Sign Assist (RSA1), in the cluster's units
+    assert rsa_speed_limit(1, 50, True) == 50 * CV.KPH_TO_MS
+    assert rsa_speed_limit(1, 35, False) == 35 * CV.MPH_TO_MS
+    assert rsa_speed_limit(1, 199, True) == 199 * CV.KPH_TO_MS
+    # no sign, a sign without a number (200-254), no limit (255), nothing
+    for tsgn1, spdval1 in ((0, 50), (2, 50), (1, 0), (1, 200), (1, 254), (1, 255)):
+      assert rsa_speed_limit(tsgn1, spdval1, True) == 0., (tsgn1, spdval1)
 
   def test_lta_platforms(self):
     # At this time, only RAV4 2023 is expected to use LTA/angle control

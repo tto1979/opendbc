@@ -39,6 +39,7 @@ class TopFlags:
 class CarStateTOP:
   brakeholdGovernor: bool = False
   accelProfile: int = 0
+  speedLimit: float = 0.  # m/s, the speed limit sign the car recognized, 0 without one
 
 
 @dataclass

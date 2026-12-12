@@ -94,6 +94,14 @@ class ToyotaFlags(IntFlag):
   SMART_DSU = 2 ** 24  # TOP: was 2, upstream now uses 2 for HAS_BSM
 
 
+def rsa_speed_limit(tsgn1: float, spdval1: float, is_metric: bool) -> float:
+  """TOP: the speed limit sign the camera's Road Sign Assist recognized (RSA1), in m/s, 0 without one. SPDVAL1 is the
+  number the cluster shows (in its units): 0-199, 200-254 a sign without a number, 255 no limit."""
+  if int(tsgn1) != 1 or not 1 <= spdval1 <= 199:  # TSGN1 1: a speed sign
+    return 0.
+  return float(spdval1) * (CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS)
+
+
 def auto_brakehold_supported(flags: int) -> bool:
   """TOP: AleSato's automatic brakehold is for TSS2 hybrids whose camera does ACC (not radar ACC), without SecOC.
   openpilot's card.py (panda's ALLOW_AEB), carstate (the hold condition) and carcontroller (sending 0x344) all go by

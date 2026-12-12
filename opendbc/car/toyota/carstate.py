@@ -6,7 +6,7 @@ from opendbc.car import Bus, DT_CTRL, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.common.filter_simple import FirstOrderFilter
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.toyota.values import ToyotaFlags, CAR, DBC, STEER_THRESHOLD, EPS_SCALE, auto_brakehold_supported
+from opendbc.car.toyota.values import ToyotaFlags, CAR, DBC, STEER_THRESHOLD, EPS_SCALE, auto_brakehold_supported, rsa_speed_limit
 from opendbc.car.toyota.top_mass import get_mass
 
 ButtonType = structs.CarState.ButtonEvent.Type
@@ -262,6 +262,8 @@ class CarState(CarStateBase):
 
     # UI_SET_SPEED is always non-zero when main is on, hide until first enable
     is_metric = cp.vl["BODY_CONTROL_STATE_2"]["UNITS"] in (1, 2)
+    # TOP: the speed limit sign the camera recognized, for the speed limit's car source (0 on cars without RSA)
+    self.out_top.speedLimit = rsa_speed_limit(cp_cam.vl["RSA1"]["TSGN1"], cp_cam.vl["RSA1"]["SPDVAL1"], is_metric)
     if ret.cruiseState.speed != 0:
       conversion_factor = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
       ret.cruiseState.speedCluster = cluster_set_speed * conversion_factor
@@ -399,7 +401,8 @@ class CarState(CarStateBase):
 
     parsers = {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0),
-      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 2),
+      # TOP: Road Sign Assist, only on some cars: never required (nan)
+      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [("RSA1", float('nan'))], 2),
     }
 
     if CP.flags & ToyotaFlags.ZSS:
