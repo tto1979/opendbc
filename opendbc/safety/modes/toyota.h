@@ -114,8 +114,6 @@ static bool toyota_get_quality_flag_valid(const CANPacket_t *msg) {
 
 // TOP: AleSato's automatic brakehold sends its AEB message (0x344) in place of the camera's while stopped with the ACC
 // main switch on and no gas or brake pedal, and only on fresh values: not while an RX check lags or is invalid
-static const int TOYOTA_BRAKEHOLD_MAX_DECEL = -20;  // DSS1GDRV -2 m/s^2, what the brakehold asks for
-
 static bool toyota_brakehold_allowed(void) {
   return ((safety_setup.alternative_experience & ALT_EXP_ALLOW_AEB) != 0) && !safety.vehicle_moving && safety.acc_main_on &&
          !safety.gas_pressed && !safety.brake_pressed && !safety.safety_rx_checks_invalid;
@@ -375,7 +373,8 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
 
   // TOP: AleSato's automatic brakehold, openpilot's AEB message only while holding, and no harder than the hold's own
   if (msg_matches(msg, 0x344U, 0U) && ((safety_setup.alternative_experience & ALT_EXP_ALLOW_AEB) != 0)) {
-    // PRE_COLLISION_2.DSS1GDRV, 0.1 m/s^2
+    // PRE_COLLISION_2.DSS1GDRV, 0.1 m/s^2: -2 m/s^2, what the brakehold asks for
+    const int TOYOTA_BRAKEHOLD_MAX_DECEL = -20;
     int dss1gdrv = to_signed(GET_BYTES_BE(msg, 0, 2) >> 6, 10);
     if (!toyota_brakehold_allowed() || (dss1gdrv < TOYOTA_BRAKEHOLD_MAX_DECEL)) {
       tx = false;

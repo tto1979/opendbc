@@ -50,6 +50,7 @@ class TestNNModelPath(unittest.TestCase):
   def test_close_firmware(self):
     # one character off from a known firmware: that firmware's model, not exact
     _, name, exact, similarity = get_nn_model_path("HYUNDAI_IONIQ_5", "b'xf1x00NE  MDPS R 1.00 1.06 57700GI000  4NEDR107'")
+    assert name is not None
     self.assertTrue(name.startswith("HYUNDAI_IONIQ_5 b'"), name)
     self.assertGreaterEqual(similarity, 0.9)
 
