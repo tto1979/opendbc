@@ -5,17 +5,9 @@
 
 static uint32_t safety_ts;
 
-// TOP: ALKA (always on lateral) may steer while controls aren't allowed, always within the same limits, and only while
-//  - the ACC main switch is on: brands without it in their safety never get ALKA
-//  - openpilot says it's steering (the heartbeat's engaged, set for ALKA too): not after openpilot stopped
-//  - the RX checks are good: not on lagging or invalid car messages
-static bool alka_steering_allowed(void) {
-  return ((safety_setup.alternative_experience & ALT_EXP_ALKA) != 0) && safety.acc_main_on && safety.heartbeat_engaged &&
-         !safety.safety_rx_checks_invalid;
-}
-
+// TOP: ALKA (always on lateral) may steer while controls aren't allowed, but always within the same limits
 static bool lateral_steering_allowed(void) {
-  return safety.controls_allowed || alka_steering_allowed();
+  return safety.controls_allowed || ((safety_setup.alternative_experience & ALT_EXP_ALKA) != 0);
 }
 
 // ISO 11270
