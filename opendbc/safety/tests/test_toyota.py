@@ -180,11 +180,11 @@ class TestToyotaSafetyBase(common.CarSafetyTest, common.LongitudinalAccelSafetyT
         self._rx(acc_off_msg)
       self.assertFalse(self._tx(aeb_msg), "AEB message should be blocked when ACC main is off")
 
-      # TOP: not with the brake pedal pressed (the camera's own then goes through), nor on lagging RX checks
+      # TOP: also with the brake pedal pressed (the hold takes over from it), not on lagging RX checks
       self._rx(self._acc_state_msg(True))
       self.assertTrue(self._tx(aeb_msg))
       self._rx(self._user_brake_msg(True))
-      self.assertFalse(self._tx(aeb_msg), "AEB message should be blocked when the brake is pressed")
+      self.assertTrue(self._tx(aeb_msg), "AEB message should be allowed when the brake is pressed")
       self._rx(self._user_brake_msg(False))
       self.assertTrue(self._tx(aeb_msg))
       self.safety.set_rx_checks_received(0, 2_000_000)
@@ -214,25 +214,57 @@ class TestToyotaSafetyBase(common.CarSafetyTest, common.LongitudinalAccelSafetyT
     self.assertTrue(self.safety.get_acc_main_on())
 
   def test_aeb_auto_brake_hold_decel(self):
-    # TOP: openpilot's AEB message asks no harder than the brake hold's -2 m/s^2 (PRE_COLLISION_2.DSS1GDRV)
+    # TOP: openpilot's AEB message whatever it asks for (PRE_COLLISION_2.DSS1GDRV) while the hold allows it: when not
+    # holding it's the camera's own, which can ask harder than the hold's -2 m/s^2 (the PCS just after an emergency stop),
+    # and the camera's is blocked then: a limit (12-12) left the car with none. Not while moving, as before
     if [0x344, 0] not in self.TX_MSGS:  # stock longitudinal, SecOC
       return
-    self._brakehold_ready()
-    for raw, should_tx in ((-20, True), (-21, False), (-50, False), (-512, False), (0, True), (10, True), (511, True)):
+    for raw in (-20, -21, -50, -80, -512, 0, 10, 511):
       # DSS1GDRV: 10 bit signed, 0.1 m/s^2, big endian from bit 7 (all of byte 0, the top two bits of byte 1); PBRTRGR set
       raw10 = raw & 0x3FF
       msg = libsafety_py.make_CANPacket(0x344, 0, bytes([raw10 >> 2, (raw10 & 0x3) << 6, 0, 0, 0x80, 0, 0, 0]))
-      self.assertEqual(should_tx, self._tx(msg), f"{raw=}")
+      self._brakehold_ready()
+      self.assertTrue(self._tx(msg), f"{raw=}")
+      self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x344), f"{raw=}")
+      self._rx(self._speed_msg(10))
+      self.assertFalse(self._tx(msg), f"{raw=} moving")
+
+  def test_aeb_auto_brake_hold_camera_copy(self):
+    # TOP: as driven, not holding: carcontroller's create_brakehold_command with the camera's PRE_COLLISION_2 values, here
+    # a PCS still braking at -8 m/s^2 just after stopping, goes to the car in place of the camera's own
+    if [0x344, 0] not in self.TX_MSGS:
+      return
+    self._brakehold_ready()
+    pcs = self.packer.make_can_msg_safety("PRE_COLLISION_2", 0, {"DSS1GDRV": -8.0, "PCSALM": 1, "PBATRGR": 1, "PREFILL": 1})
+    self.assertTrue(self._tx(pcs))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x344))
 
   def test_aeb_auto_brake_hold_fwd_inputs(self):
-    # TOP: the camera's AEB message goes through while the brake is pressed or an RX check lags
+    # TOP: the camera's AEB message goes through while an RX check lags; held back with the brake pressed as without
     for brake, rx_valid in itertools.product((False, True), (True, False)):
       self._brakehold_ready()
       self._rx(self._user_brake_msg(brake))
       self.safety.set_rx_checks_received(-1 if rx_valid else 0, 0 if rx_valid else 2_000_000)
       self.safety.safety_tick()
-      hold = not brake and rx_valid
+      hold = rx_valid
       self.assertEqual(-1 if hold else self.FWD_BUS_LOOKUP.get(2, -1), self.safety.safety_fwd_hook(2, 0x344), f"{brake=} {rx_valid=}")
+
+  def test_aeb_auto_brake_hold_from_the_brake_pedal(self):
+    # TOP: as driven: stopped on the brake pedal, 1 s later the hold (carcontroller's create_brakehold_command: DSS1GDRV
+    # -2 m/s^2, PBRTRGR) takes over with the foot still on it, and goes on after it's lifted; the gas pedal ends it. With
+    # the brake pedal blocking it (12-12), the camera's message went through until the pedal was up: TSS2 hybrids no
+    # longer held
+    if [0x344, 0] not in self.TX_MSGS:  # stock longitudinal, SecOC
+      return
+    self._brakehold_ready()
+    hold = self.packer.make_can_msg_safety("PRE_COLLISION_2", 0, {"DSS1GDRV": -2.0, "PBRTRGR": 1})
+    for brake in (True, True, False, False):
+      self._rx(self._user_brake_msg(brake))
+      self.assertTrue(self._tx(hold), f"{brake=}")
+      self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x344), f"{brake=}")
+    self._rx(self._user_gas_msg(True))
+    self.assertFalse(self._tx(hold))
+    self.assertEqual(self.FWD_BUS_LOOKUP.get(2, -1), self.safety.safety_fwd_hook(2, 0x344))
 
   def test_acc_main_one_source(self):
     # TOP: the ACC main switch comes from PCM_CRUISE_2, or DSU_CRUISE on unsupported-DSU cars, never from the other one:

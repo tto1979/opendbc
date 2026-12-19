@@ -113,10 +113,13 @@ static bool toyota_get_quality_flag_valid(const CANPacket_t *msg) {
 }
 
 // TOP: AleSato's automatic brakehold sends its AEB message (0x344) in place of the camera's while stopped with the ACC
-// main switch on and no gas or brake pedal, and only on fresh values: not while an RX check lags or is invalid
+// main switch on and no gas, and only on fresh values: not while an RX check lags or is invalid. Not on the brake pedal:
+// the hold (carstate's brakeholdGovernor, 1 s stopped) takes over while the driver's foot is still on the brake, so the
+// car stays held once it's lifted; both only brake. Blocking it there (12-12, between TOP01130 and TOP1000) sent the
+// camera's message instead until the pedal was up, and TSS2 hybrids no longer held. The gas pedal ends the hold
 static bool toyota_brakehold_allowed(void) {
   return ((safety_setup.alternative_experience & ALT_EXP_ALLOW_AEB) != 0) && !safety.vehicle_moving && safety.acc_main_on &&
-         !safety.gas_pressed && !safety.brake_pressed && !safety.safety_rx_checks_invalid;
+         !safety.gas_pressed && !safety.safety_rx_checks_invalid;
 }
 
 static void toyota_rx_hook(const CANPacket_t *msg) {
@@ -371,12 +374,12 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
     }
   }
 
-  // TOP: AleSato's automatic brakehold, openpilot's AEB message only while holding, and no harder than the hold's own
+  // TOP: AleSato's automatic brakehold, openpilot's AEB message only while stopped as the hold allows. Whatever it asks
+  // for: when not holding, carcontroller sends the camera's own message in its place (the camera's is blocked then,
+  // toyota_fwd_hook), which can ask harder than the hold's -2 m/s^2, e.g. the PCS just after an emergency stop; a limit
+  // here (12-12) dropped that one with the camera's, and the car got none. Stopped, any braking is harmless
   if (msg_matches(msg, 0x344U, 0U) && ((safety_setup.alternative_experience & ALT_EXP_ALLOW_AEB) != 0)) {
-    // PRE_COLLISION_2.DSS1GDRV, 0.1 m/s^2: -2 m/s^2, what the brakehold asks for
-    const int TOYOTA_BRAKEHOLD_MAX_DECEL = -20;
-    int dss1gdrv = to_signed(GET_BYTES_BE(msg, 0, 2) >> 6, 10);
-    if (!toyota_brakehold_allowed() || (dss1gdrv < TOYOTA_BRAKEHOLD_MAX_DECEL)) {
+    if (!toyota_brakehold_allowed()) {
       tx = false;
     }
   }
