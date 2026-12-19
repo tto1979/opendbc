@@ -38,6 +38,7 @@ class TopFlags:
 @dataclass
 class CarStateTOP:
   brakeholdGovernor: bool = False
+  brakeholdSlopeBlocked: bool = False  # stopped as the brakehold needs, on a downhill too steep for it: not held
   accelProfile: int = 0
   speedLimit: float = 0.  # m/s, the speed limit sign the car recognized, 0 without one
 

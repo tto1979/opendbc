@@ -23,6 +23,9 @@ TEMP_STEER_FAULTS = (0, 9, 11, 21, 25)
 # - prolonged high driver torque: 17 (permanent)
 PERM_STEER_FAULTS = (3, 17)
 
+# AleSato's automatic brakehold doesn't hold on a downhill this steep or more (VSC1S07.ASLP, whole degrees) (CT921, 2025-06)
+BRAKEHOLD_MAX_DOWNHILL = 3
+
 
 class AccelPersonality:
     sport = 0
@@ -110,6 +113,7 @@ class CarState(CarStateBase):
     self.stock_aeb = {}
     self.brakehold_condition_satisfied = False
     self.brakehold_condition_counter = 0
+    self.brakehold_slope_counter = 0  # TOP: stopped as the hold needs, on a downhill too steep for it
     self.reset_brakehold = False
     self.prev_brakePressed = True
     self.slope_angle = 0.0
@@ -333,17 +337,7 @@ class CarState(CarStateBase):
                                            ret.cruiseState.enabled and (ret.gearShifter not in (self.GearShifter.reverse,
                                            self.GearShifter.park))
       self.slope_angle = cp.vl["VSC1S07"]["ASLP"] # filtered pitch estimate from the car, negative is a downward slope
-      if self.brakehold_condition_satisfied and self.slope_angle > -3:
-        if self.brakehold_condition_counter > self.time_to_brakehold and not self.reset_brakehold:
-          self.out_top.brakeholdGovernor = True
-        else:
-          self.out_top.brakeholdGovernor = False
-
-        self.brakehold_condition_counter += 1
-      else:
-        self.out_top.brakeholdGovernor = False
-        self.reset_brakehold = False
-        self.brakehold_condition_counter = 0
+      self.update_brakehold()
       self.prev_brakePressed = ret.brakePressed
 
     # DP: Enable blindspot debug mode once (@arne182)
@@ -392,6 +386,30 @@ class CarState(CarStateBase):
 
     self.frame += 1
     return ret
+
+  def update_brakehold(self) -> None:
+    """AleSato's automatic brakehold, from brakehold_condition_satisfied and slope_angle: held (brakeholdGovernor) after
+    time_to_brakehold stopped, not on a downhill of BRAKEHOLD_MAX_DOWNHILL or more (CT921, 2025-06). TOP: there, stopped as
+    long, brakeholdSlopeBlocked instead: openpilot tells the driver the brakes aren't held (car_events)"""
+    if self.brakehold_condition_satisfied and self.slope_angle > -BRAKEHOLD_MAX_DOWNHILL:
+      if self.brakehold_condition_counter > self.time_to_brakehold and not self.reset_brakehold:
+        self.out_top.brakeholdGovernor = True
+      else:
+        self.out_top.brakeholdGovernor = False
+
+      self.brakehold_condition_counter += 1
+    else:
+      self.out_top.brakeholdGovernor = False
+      self.reset_brakehold = False
+      self.brakehold_condition_counter = 0
+
+    # counted as brakehold_condition_counter: told when it would have held
+    if self.brakehold_condition_satisfied and self.slope_angle <= -BRAKEHOLD_MAX_DOWNHILL:
+      self.out_top.brakeholdSlopeBlocked = self.brakehold_slope_counter > self.time_to_brakehold
+      self.brakehold_slope_counter += 1
+    else:
+      self.out_top.brakeholdSlopeBlocked = False
+      self.brakehold_slope_counter = 0
 
   @staticmethod
   def get_can_parsers(CP):

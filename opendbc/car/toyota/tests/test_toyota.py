@@ -6,6 +6,7 @@ from opendbc.car.structs import CarControl, CarParams, CarState, TopFlags
 from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.toyota.fingerprints import FW_VERSIONS
 from opendbc.car.toyota.carcontroller import CarController
+from opendbc.car.toyota.carstate import BRAKEHOLD_MAX_DOWNHILL, CarState as ToyotaCarState
 from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.radar_interface import RadarInterface
 from opendbc.car.toyota.values import CAR, DBC, ToyotaFlags, FW_QUERY_CONFIG, PLATFORM_CODE_ECUS, \
@@ -38,6 +39,28 @@ class TestToyotaInterfaces(unittest.TestCase):
     assert auto_brakehold_supported(F.TSS2 | F.HYBRID | F.AUTO_BRAKE_HOLD | F.HAS_BSM)
     for flags in (0, F.TSS2, F.HYBRID, F.TSS2 | F.HYBRID | F.RADAR_ACC, F.TSS2 | F.HYBRID | F.SECOC):
       assert not auto_brakehold_supported(flags), flags
+
+  def test_brakehold_downhill(self):
+    # TOP: AleSato's automatic brakehold holds after 1 s stopped, not on a downhill of BRAKEHOLD_MAX_DOWNHILL (3 deg) or
+    # more (CT921, 2025-06): there brakeholdSlopeBlocked instead, as long stopped, for openpilot to tell the driver
+    CP = CarInterface.get_params(CAR.TOYOTA_COROLLA_TSS2, gen_empty_fingerprint(), [], False, False, 0, False)
+    CP.flags |= (ToyotaFlags.HYBRID | ToyotaFlags.AUTO_BRAKE_HOLD).value
+    assert auto_brakehold_supported(CP.flags)
+    for slope, held in ((0, True), (5, True), (-2, True), (-BRAKEHOLD_MAX_DOWNHILL, False), (-7, False)):
+      CS = ToyotaCarState(CP)
+      CS.brakehold_condition_satisfied = True
+      CS.slope_angle = slope
+      for frame in range(CS.time_to_brakehold + 50):
+        CS.update_brakehold()
+        on = frame > CS.time_to_brakehold
+        self.assertEqual((held and on, not held and on), (CS.out_top.brakeholdGovernor, CS.out_top.brakeholdSlopeBlocked),
+                         f"{slope=} {frame=}")
+      CS.brakehold_condition_satisfied = False  # moving, gas, cruise engaged, reverse or park, ACC main off
+      CS.update_brakehold()
+      self.assertEqual((False, False), (CS.out_top.brakeholdGovernor, CS.out_top.brakeholdSlopeBlocked), f"{slope=}")
+      CS.brakehold_condition_satisfied = True
+      CS.update_brakehold()
+      self.assertEqual((False, False), (CS.out_top.brakeholdGovernor, CS.out_top.brakeholdSlopeBlocked), f"{slope=} again")
 
   def test_enable_dsu_needs_dsu_off_the_bus(self):
     # TOP: openpilot takes over the DSU's longitudinal (enableDsu) only when the DSU neither answered the firmware query nor
