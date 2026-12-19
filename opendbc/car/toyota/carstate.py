@@ -114,6 +114,7 @@ class CarState(CarStateBase):
     self.brakehold_condition_satisfied = False
     self.brakehold_condition_counter = 0
     self.brakehold_slope_counter = 0  # TOP: stopped as the hold needs, on a downhill too steep for it
+    self.brakehold_engaged = False  # TOP: held in this stop: the slope reading doesn't end it
     self.reset_brakehold = False
     self.prev_brakePressed = True
     self.slope_angle = 0.0
@@ -390,8 +391,13 @@ class CarState(CarStateBase):
   def update_brakehold(self) -> None:
     """AleSato's automatic brakehold, from brakehold_condition_satisfied and slope_angle: held (brakeholdGovernor) after
     time_to_brakehold stopped, not on a downhill of BRAKEHOLD_MAX_DOWNHILL or more (CT921, 2025-06). TOP: there, stopped as
-    long, brakeholdSlopeBlocked instead: openpilot tells the driver the brakes aren't held (car_events)"""
-    if self.brakehold_condition_satisfied and self.slope_angle > -BRAKEHOLD_MAX_DOWNHILL:
+    long, brakeholdSlopeBlocked instead: openpilot tells the driver the brakes aren't held (car_events)
+
+    TOP: once held, the slope reading doesn't end it in that stop, only what ends the stop does (moving, gas, cruise
+    engaged, reverse or park, ACC main off). ASLP is filtered and keeps moving after the car stops (a downhill stop read
+    -5, -6, -7, -6, -5 deg in its first 4 s), and one reading past the limit let go of a car the driver's foot had left"""
+    slope_ok = self.slope_angle > -BRAKEHOLD_MAX_DOWNHILL or self.brakehold_engaged
+    if self.brakehold_condition_satisfied and slope_ok:
       if self.brakehold_condition_counter > self.time_to_brakehold and not self.reset_brakehold:
         self.out_top.brakeholdGovernor = True
       else:
@@ -402,9 +408,10 @@ class CarState(CarStateBase):
       self.out_top.brakeholdGovernor = False
       self.reset_brakehold = False
       self.brakehold_condition_counter = 0
+    self.brakehold_engaged = self.brakehold_condition_satisfied and (self.brakehold_engaged or self.out_top.brakeholdGovernor)
 
-    # counted as brakehold_condition_counter: told when it would have held
-    if self.brakehold_condition_satisfied and self.slope_angle <= -BRAKEHOLD_MAX_DOWNHILL:
+    # counted as brakehold_condition_counter: told when it would have held; not while it holds
+    if self.brakehold_condition_satisfied and not slope_ok:
       self.out_top.brakeholdSlopeBlocked = self.brakehold_slope_counter > self.time_to_brakehold
       self.brakehold_slope_counter += 1
     else:

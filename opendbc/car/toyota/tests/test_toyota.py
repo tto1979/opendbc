@@ -62,6 +62,50 @@ class TestToyotaInterfaces(unittest.TestCase):
       CS.update_brakehold()
       self.assertEqual((False, False), (CS.out_top.brakeholdGovernor, CS.out_top.brakeholdSlopeBlocked), f"{slope=} again")
 
+  def test_brakehold_kept_through_the_stop(self):
+    # TOP: once held, the slope reading doesn't end it in that stop: ASLP keeps moving after the car stops (a downhill stop
+    # read -5, -6, -7, -6, -5 deg in its first 4 s), and one reading past the limit let go of a car the driver's foot had
+    # left. What ends the stop still ends it, and the next stop decides again
+    CP = CarInterface.get_params(CAR.TOYOTA_COROLLA_TSS2, gen_empty_fingerprint(), [], False, False, 0, False)
+    CP.flags |= (ToyotaFlags.HYBRID | ToyotaFlags.AUTO_BRAKE_HOLD).value
+    CS = ToyotaCarState(CP)
+
+    def state():
+      return CS.out_top.brakeholdGovernor, CS.out_top.brakeholdSlopeBlocked
+
+    def stop(slopes, frames):
+      for slope in slopes:
+        CS.slope_angle = slope
+        for _ in range(frames):
+          CS.update_brakehold()
+          yield slope
+
+    CS.brakehold_condition_satisfied = True
+    for _ in stop([-2], CS.time_to_brakehold + 2):
+      pass
+    self.assertEqual((True, False), state())
+    for slope in stop([-3, -4, -7, -6, -5, -2, -9], 30):
+      self.assertEqual((True, False), state(), f"{slope=}")
+
+    # the stop ends (moving, gas, ...): the next one on that downhill doesn't hold, and says so
+    CS.brakehold_condition_satisfied = False
+    CS.update_brakehold()
+    self.assertEqual((False, False), state())
+    CS.brakehold_condition_satisfied = True
+    for frame, _ in enumerate(stop([-5], CS.time_to_brakehold + 30)):
+      self.assertEqual((False, frame > CS.time_to_brakehold), state(), f"{frame=}")
+
+    # not held yet when the reading passes the limit: not held, as before; back within it, held as long after
+    CS.brakehold_condition_satisfied = False
+    CS.update_brakehold()
+    CS.brakehold_condition_satisfied = True
+    for _ in stop([-2], CS.time_to_brakehold // 2):
+      self.assertEqual((False, False), state())
+    for frame, _ in enumerate(stop([-4], CS.time_to_brakehold + 30)):
+      self.assertEqual((False, frame > CS.time_to_brakehold), state(), f"{frame=}")
+    for frame, _ in enumerate(stop([-2], CS.time_to_brakehold + 30)):
+      self.assertEqual((frame > CS.time_to_brakehold, False), state(), f"{frame=}")
+
   def test_enable_dsu_needs_dsu_off_the_bus(self):
     # TOP: openpilot takes over the DSU's longitudinal (enableDsu) only when the DSU neither answered the firmware query nor
     # sends ACC_CONTROL (0x343) on the powertrain bus: a DSU that missed the query would be a second controller
