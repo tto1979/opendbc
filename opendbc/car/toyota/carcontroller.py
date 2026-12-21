@@ -74,6 +74,10 @@ def poll_blindspot_status(lr):
   return CanData(0x750, m, 0)
 
 
+# TOP: kiBP, kiV for the TSS2 PCM accel PID, from sunnypilot master's TSS2_SMOOTH_KI (TSS2 Smooth Longitudinal)
+TSS2_SMOOTH_KI = ([0., 3., 5., 10., 25., 36.], [0.46, 0.46, 0.31, 0.22, 0.20, 0.19])
+
+
 def get_long_tune(CP, params):
   if CP.flags & ToyotaFlags.TSSP_TUNE.value:
     kiBP = [0., 5., 35.]
@@ -82,8 +86,11 @@ def get_long_tune(CP, params):
       kiBP = [2., 5.]
       kiV = [0.5, 0.25]
   else:
-    kiBP = [2.,  4.,   8.,  12.,  27.]
-    kiV = [.45, .385, .32, .235,  .11]
+    # TOP: TSS2 without ToyotaTune uses sunnypilot master's "TSS2 Smooth Longitudinal" curve (TSS2_SMOOTH_KI). Against
+    # TOP's earlier [2, 4, 8, 12, 27] / [.45, .385, .32, .235, .11]: the same below 20 km/h, less integral at 20-50 km/h,
+    # 0.19-0.20 instead of 0.11-0.17 on the highway, where 0.11 left a steady error (grade, wind, load) slow to correct.
+    # TSS-P cars without ToyotaTune reset this PID (they send actuators.accel as is), so it only matters on TSS2.
+    kiBP, kiV = TSS2_SMOOTH_KI
 
   return PIDController(0.0, (kiBP, kiV), k_f=1.0,
                        pos_limit=params.ACCEL_MAX, neg_limit=params.ACCEL_MIN,

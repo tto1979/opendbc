@@ -5,7 +5,7 @@ from opendbc.car import Bus, gen_empty_fingerprint
 from opendbc.car.structs import CarControl, CarParams, CarState, TopFlags
 from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.toyota.fingerprints import FW_VERSIONS
-from opendbc.car.toyota.carcontroller import CarController
+from opendbc.car.toyota.carcontroller import CarController, TSS2_SMOOTH_KI
 from opendbc.car.toyota.carstate import BRAKEHOLD_MAX_DOWNHILL, CarState as ToyotaCarState
 from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.radar_interface import RadarInterface
@@ -398,3 +398,20 @@ class TestToyotaTSSPTune(unittest.TestCase):
     self.assertTrue(CP.flags & ToyotaFlags.TSSP_TUNE)
     self.assertEqual(list(CP.longitudinalTuning.kiV), [0.])
     self.assertAlmostEqual(CarInterface.get_params_top(CP, TopFlags.ToyotaTSSPTune).stoppingDecelRate, 0.25)
+
+
+class TestToyotaTSS2LongTune(unittest.TestCase):
+  """TOP: TSS2 without ToyotaTune uses sunnypilot master's TSS2 Smooth Longitudinal ki curve"""
+
+  def _ki(self, car, flags=0):
+    CP = CarInterface.get_non_essential_params(car)
+    CP.flags |= flags
+    bp, v = CarController(DBC[CP.carFingerprint], CP).long_pid._k_i
+    return list(bp), list(v)
+
+  def test_tss2_uses_smooth_curve(self):
+    for car in (CAR.TOYOTA_COROLLA_TSS2, CAR.TOYOTA_RAV4_TSS2):
+      self.assertEqual(self._ki(car), (TSS2_SMOOTH_KI[0], TSS2_SMOOTH_KI[1]), car)
+
+  def test_toyota_tune_keeps_its_own(self):
+    self.assertEqual(self._ki(CAR.TOYOTA_PRIUS_V, ToyotaFlags.TSSP_TUNE.value)[1], [3.6, 2.4, 1.5])
