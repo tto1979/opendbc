@@ -9,6 +9,7 @@ from opendbc.car.common.pid import PIDController
 from opendbc.car.secoc import add_mac, build_sync_mac
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.toyota import toyotacan
+from opendbc.car.toyota.enhanced_bsm import EnhancedBsmCarController
 from opendbc.car.toyota.values import CAR, STATIC_DSU_MSGS, CarControllerParams, ToyotaFlags, auto_brakehold_supported
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.can import CANPacker
@@ -55,24 +56,6 @@ GearShifter = structs.CarState.GearShifter
 UNLOCK_CMD = b'\x40\x05\x30\x11\x00\x40\x00\x00'
 LOCK_CMD = b'\x40\x05\x30\x11\x00\x80\x00\x00'
 LOCK_AT_SPEED = 10 * CV.KPH_TO_MS
-
-# Blindspot codes
-LEFT_BLINDSPOT = b'\x41'
-RIGHT_BLINDSPOT = b'\x42'
-
-
-def set_blindspot_debug_mode(lr,enable):
-  if enable:
-    m = lr + b'\x02\x10\x60\x00\x00\x00\x00'
-  else:
-    m = lr + b'\x02\x10\x01\x00\x00\x00\x00'
-  return CanData(0x750, m, 0)
-
-
-def poll_blindspot_status(lr):
-  m = lr + b'\x02\x21\x69\x00\x00\x00\x00'
-  return CanData(0x750, m, 0)
-
 
 # TOP: kiBP, kiV for the TSS2 PCM accel PID, from sunnypilot master's TSS2_SMOOTH_KI (TSS2 Smooth Longitudinal)
 TSS2_SMOOTH_KI = ([0., 3., 5., 10., 25., 36.], [0.46, 0.46, 0.31, 0.22, 0.20, 0.19])
@@ -140,12 +123,7 @@ class CarController(CarControllerBase):
     self.ToyotaTune = self.CP.flags & ToyotaFlags.TSSP_TUNE.value
     self._reverse_acc_change = self.CP.flags & ToyotaFlags.REVERSE_ACC_CHANGE.value
     self.topsng = self.CP.flags & ToyotaFlags.TSSP_SNG.value
-    self.toyota_bsm = self.CP.flags & ToyotaFlags.BSM.value
-    self.blindspot_debug_enabled_left = False
-    self.blindspot_debug_enabled_right = False
-    self.blindspot_frame = 0
-    self.blindspot_rate = 20
-    self.blindspot_always_on = True
+    self.enhanced_bsm = EnhancedBsmCarController()
 
   def _update_tssp_long(self, CC, CS, stopping, fcw_alert, pcm_cancel_cmd):
     """TSS-P tune, following dodgypilot's Prius PCM compensation (cydia2020/opendbc 6bb9fb2, 08c7b48).
@@ -221,44 +199,9 @@ class CarController(CarControllerBase):
         self.lock_once = True
       self.last_gear = gear
 
-    # Enable blindspot debug mode once (@arne182)
-    # let's keep all the commented out code for easy debug purpose for future.
-    if self.toyota_bsm:
-      if self.frame > 200:
-        # left bsm
-        if not self.blindspot_debug_enabled_left:
-          if (self.blindspot_always_on or CS.out.vEgo > 6): # eagle eye camera will stop working if right bsm is switched on under 6m/s
-            can_sends.append(set_blindspot_debug_mode(LEFT_BLINDSPOT, True))
-            self.blindspot_debug_enabled_left = True
-            # print("bsm debug left, on")
-        else:
-          if not self.blindspot_always_on and self.frame - self.blindspot_frame > 50:
-            can_sends.append(set_blindspot_debug_mode(LEFT_BLINDSPOT, False))
-            self.blindspot_debug_enabled_left = False
-            # print("bsm debug left, off")
-          if self.frame % self.blindspot_rate == 0:
-            can_sends.append(poll_blindspot_status(LEFT_BLINDSPOT))
-            # if CS.out.leftBlinker:
-            self.blindspot_frame = self.frame
-            # print(self.blindspot_frame)
-            # print("bsm poll left")
-        # right bsm
-        if not self.blindspot_debug_enabled_right:
-          if (self.blindspot_always_on or CS.out.vEgo > 6): # eagle eye camera will stop working if right bsm is switched on under 6m/s
-            can_sends.append(set_blindspot_debug_mode(RIGHT_BLINDSPOT, True))
-            self.blindspot_debug_enabled_right = True
-            # print("bsm debug right, on")
-        else:
-          if not self.blindspot_always_on and self.frame - self.blindspot_frame > 50:
-            can_sends.append(set_blindspot_debug_mode(RIGHT_BLINDSPOT, False))
-            self.blindspot_debug_enabled_right = False
-            # print("bsm debug right, off")
-          if self.frame % self.blindspot_rate == self.blindspot_rate/2:
-            can_sends.append(poll_blindspot_status(RIGHT_BLINDSPOT))
-            # if CS.out.rightBlinker:
-            self.blindspot_frame = self.frame
-            # print(self.blindspot_frame)
-            # print("bsm poll right")
+    # TOP: Fix Toyota BSM Signal
+    if self.CP.flags & ToyotaFlags.BSM.value:
+      can_sends.extend(self.enhanced_bsm.update(CS, self.frame))
 
     # *** handle secoc reset counter increase ***
     if self.CP.flags & ToyotaFlags.SECOC.value:

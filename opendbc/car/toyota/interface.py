@@ -205,8 +205,9 @@ class CarInterface(CarInterfaceBase):
     if top_params & structs.TopFlags.ToyotaTSSPSNG:
       ret.flags |= ToyotaFlags.TSSP_SNG.value
 
-    if top_params & structs.TopFlags.ToyotaBSM:
+    if top_params & structs.TopFlags.ToyotaBSM and not ret.flags & ToyotaFlags.SECOC:
       ret.flags |= ToyotaFlags.BSM.value
+      ret.safetyConfigs[0].safetyParam |= ToyotaSafetyFlags.ENHANCED_BSM.value
 
     if top_params & structs.TopFlags.ToyotaAutoBrakeHold:
       ret.flags |= ToyotaFlags.AUTO_BRAKE_HOLD.value

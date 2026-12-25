@@ -389,22 +389,26 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
     // this address is sub-addressed. only allow tester present to radar (0xF)
     bool invalid_uds_msg = GET_BYTES_64_LE(msg, 0, 8) != 0x00000000003E020FULL;
 
-    // TOP: enhanced BSM
-    uint32_t uds_lo = GET_BYTES_LE(msg, 0, 4);
-    uint32_t uds_hi = GET_BYTES_LE(msg, 4, 4);
-    bool top_valid_uds_msgs = ((uds_lo == 0x10002141U) ||  // disable left BSM debug
-                               (uds_lo == 0x60100241U) ||  // enable left BSM debug
-                               (uds_lo == 0x69210241U) ||  // poll left BSM status
-                               (uds_lo == 0x10002142U) ||  // disable right BSM debug
-                               (uds_lo == 0x60100242U) ||  // enable right BSM debug
-                               (uds_lo == 0x69210242U))    // poll right BSM status
-                              && (uds_hi == 0x0U);
-
     // TOP: automatic door locking and unlocking
-    top_valid_uds_msgs = top_valid_uds_msgs || ((uds_lo == 0x11300540U) && ((uds_hi == 0x00004000U) ||  // unlock
-                                                                            (uds_hi == 0x00008000U)));  // lock
+    const uint32_t uds_lo = GET_BYTES_LE(msg, 0, 4);
+    const uint32_t uds_hi = GET_BYTES_LE(msg, 4, 4);
+    const bool door_lock_msg = (uds_lo == 0x11300540U) && ((uds_hi == 0x00004000U) ||  // unlock
+                                                           (uds_hi == 0x00008000U));   // lock
+    invalid_uds_msg = (invalid_uds_msg && !door_lock_msg) || safety_setup.toyota_stock_longitudinal;
 
-    if ((invalid_uds_msg && !top_valid_uds_msgs) || safety_setup.toyota_stock_longitudinal) {
+    // TOP: enhanced BSM (sunnypilot's), with stock longitudinal too
+    if (safety_setup.toyota_enhanced_bsm) {
+      const bool bsm_msg = ((uds_lo == 0x01100241U) ||  // disable left BSM debug
+                            (uds_lo == 0x60100241U) ||  // enable left BSM debug
+                            (uds_lo == 0x69210241U) ||  // poll left BSM status
+                            (uds_lo == 0x01100242U) ||  // disable right BSM debug
+                            (uds_lo == 0x60100242U) ||  // enable right BSM debug
+                            (uds_lo == 0x69210242U))    // poll right BSM status
+                           && (uds_hi == 0x0U);
+      invalid_uds_msg = invalid_uds_msg && !bsm_msg;
+    }
+
+    if (invalid_uds_msg) {
       tx = false;
     }
   }
@@ -444,6 +448,7 @@ static safety_config toyota_init(uint16_t param) {
   // TOP
   const uint32_t TOYOTA_PARAM_SDSU = 32UL << TOYOTA_PARAM_OFFSET;
   const uint32_t TOYOTA_PARAM_UNSUPPORTED_DSU_CAR = 64UL << TOYOTA_PARAM_OFFSET;
+  const uint32_t TOYOTA_PARAM_ENHANCED_BSM = 128UL << TOYOTA_PARAM_OFFSET;
 
 #ifdef ALLOW_DEBUG
   const uint32_t TOYOTA_PARAM_SECOC = 8UL << TOYOTA_PARAM_OFFSET;
@@ -457,6 +462,7 @@ static safety_config toyota_init(uint16_t param) {
   safety_setup.toyota_dbc_eps_torque_factor = (int)eps_factor;
   const bool toyota_sdsu = GET_FLAG(param, TOYOTA_PARAM_SDSU);
   safety_setup.toyota_unsupported_dsu_car = GET_FLAG(param, TOYOTA_PARAM_UNSUPPORTED_DSU_CAR);
+  safety_setup.toyota_enhanced_bsm = GET_FLAG(param, TOYOTA_PARAM_ENHANCED_BSM) && !safety_setup.toyota_secoc;
 
   safety_config ret;
   if (safety_setup.toyota_secoc) {

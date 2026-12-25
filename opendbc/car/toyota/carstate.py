@@ -6,6 +6,7 @@ from opendbc.car import Bus, DT_CTRL, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.common.filter_simple import FirstOrderFilter
 from opendbc.car.interfaces import CarStateBase
+from opendbc.car.toyota.enhanced_bsm import EnhancedBsmCarState
 from opendbc.car.toyota.values import ToyotaFlags, CAR, DBC, STEER_THRESHOLD, EPS_SCALE, auto_brakehold_supported, rsa_speed_limit
 from opendbc.car.toyota.top_mass import get_mass
 
@@ -84,19 +85,7 @@ class CarState(CarStateBase):
     else:
       self.zss = None
 
-    # bsm
-    self.toyota_bsm = self.CP.flags & ToyotaFlags.BSM.value
-    self.left_blindspot = False
-    self.left_blindspot_d1 = 0
-    self.left_blindspot_d2 = 0
-    self.left_blindspot_counter = 0
-
-    self.right_blindspot = False
-    self.right_blindspot_d1 = 0
-    self.right_blindspot_d2 = 0
-    self.right_blindspot_counter = 0
-
-    self.frame = 0
+    self.enhanced_bsm = EnhancedBsmCarState()
 
     # Toyota drive mode link
     self.signals_checked = False
@@ -341,51 +330,12 @@ class CarState(CarStateBase):
       self.update_brakehold()
       self.prev_brakePressed = ret.brakePressed
 
-    # DP: Enable blindspot debug mode once (@arne182)
-    # let's keep all the commented out code for easy debug purpose for future.
-    if self.toyota_bsm and self.frame > 199:
-      distance_1 = cp.vl["DEBUG"].get('BLINDSPOTD1')
-      distance_2 = cp.vl["DEBUG"].get('BLINDSPOTD2')
-      side = cp.vl["DEBUG"].get('BLINDSPOTSIDE')
+    # TOP: Fix Toyota BSM Signal, besides the car's own BSM
+    if self.CP.flags & ToyotaFlags.BSM.value:
+      left_blindspot, right_blindspot = self.enhanced_bsm.update(cp)
+      ret.leftBlindspot |= left_blindspot
+      ret.rightBlindspot |= right_blindspot
 
-      if distance_1 is not None and distance_2 is not None and side is not None:
-        if side == 65: # Left blind spot
-          if distance_1 != self.left_blindspot_d1:
-            self.left_blindspot_d1 = distance_1
-            self.left_blindspot_counter = 100
-          if distance_2 != self.left_blindspot_d2:
-            self.left_blindspot_d2 = distance_2
-            self.left_blindspot_counter = 100
-          if self.left_blindspot_d1 > 10 or self.left_blindspot_d2 > 10:
-            self.left_blindspot = True
-        elif side == 66: # Right blind spot
-          if distance_1 != self.right_blindspot_d1:
-            self.right_blindspot_d1 = distance_1
-            self.right_blindspot_counter = 100
-          if distance_2 != self.right_blindspot_d2:
-            self.right_blindspot_d2 = distance_2
-            self.right_blindspot_counter = 100
-          if self.right_blindspot_d1 > 10 or self.right_blindspot_d2 > 10:
-            self.right_blindspot = True
-
-        if self.left_blindspot_counter > 0:
-          self.left_blindspot_counter -= 1
-        else:
-          self.left_blindspot = False
-          self.left_blindspot_d1 = 0
-          self.left_blindspot_d2 = 0
-
-        if self.right_blindspot_counter > 0:
-          self.right_blindspot_counter -= 1
-        else:
-          self.right_blindspot = False
-          self.right_blindspot_d1 = 0
-          self.right_blindspot_d2 = 0
-
-        ret.leftBlindspot = self.left_blindspot
-        ret.rightBlindspot = self.right_blindspot
-
-    self.frame += 1
     return ret
 
   def update_brakehold(self) -> None:
@@ -423,6 +373,8 @@ class CarState(CarStateBase):
     pt_messages = [
       ("BLINKERS_STATE", float('nan')),
     ]
+    if CP.flags & ToyotaFlags.BSM:
+      pt_messages.append(("DEBUG", float('nan')))  # TOP: the sensors may not reply
 
     parsers = {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0),

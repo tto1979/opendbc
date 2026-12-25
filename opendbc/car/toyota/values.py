@@ -58,6 +58,7 @@ class ToyotaSafetyFlags(IntFlag):
   SECOC = (8 << 8)
   SDSU = (32 << 8)
   UNSUPPORTED_DSU_CAR = (64 << 8)
+  ENHANCED_BSM = (128 << 8)  # TOP: blind spot sensors' diagnostics
 
 
 class ToyotaFlags(IntFlag):
@@ -87,7 +88,7 @@ class ToyotaFlags(IntFlag):
   AUTO_UNLOCK = 2 ** 17
   REVERSE_ACC_CHANGE = 2 ** 18
   TSSP_SNG = 2 ** 19
-  BSM = 2 ** 20
+  BSM = 2 ** 20  # TOP: Fix Toyota BSM Signal (enhanced_bsm.py), not the car's own BSM (HAS_BSM)
   AUTO_BRAKE_HOLD = 2 ** 21
   EXPERIMENTAL_MODE = 2 ** 22
   DRIVE_MODE = 2 ** 23

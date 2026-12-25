@@ -393,6 +393,7 @@ typedef struct {
   bool toyota_lta;
   int toyota_dbc_eps_torque_factor;   // conversion factor for STEER_TORQUE_EPS in %: see dbc file
   bool toyota_unsupported_dsu_car;    // TOP: the DSU sends ACC main (DSU_CRUISE)
+  bool toyota_enhanced_bsm;           // TOP: the blind spot sensors' diagnostics
 
   bool volkswagen_longitudinal;
   bool volkswagen_meb_alt_crc;

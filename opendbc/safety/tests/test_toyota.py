@@ -4,6 +4,7 @@ import random
 import unittest
 import itertools
 
+from opendbc.car.toyota.enhanced_bsm import LEFT_SIDE, RIGHT_SIDE, create_bsm_polling_status, create_set_bsm_debug_mode
 from opendbc.car.toyota.values import ToyotaSafetyFlags
 from opendbc.car.structs import CarParams
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
@@ -104,28 +105,54 @@ class TestToyotaSafetyBase(common.CarSafetyTest, common.LongitudinalAccelSafetyT
       tester_present = libsafety_py.make_CANPacket(0x750, 0, msg)
       self.assertEqual(should_tx and self.ECU_DISABLED and self.LONGITUDINAL, self._tx(tester_present))
 
+  def _diagnostic_tx(self, dat):
+    return self._tx(libsafety_py.make_CANPacket(0x750, 0, dat))
+
   def test_enhanced_bsm_diagnostics(self):
-    is_stock_longitudinal = isinstance(self, TestToyotaStockLongitudinalBase)
+    """TOP: the blind spot sensors' diagnostics only with Fix Toyota BSM Signal on, with stock longitudinal too, not on SecOC"""
+    valid = (
+      b"\x41\x02\x10\x60\x00\x00\x00\x00",  # enable left
+      b"\x41\x02\x10\x01\x00\x00\x00\x00",  # disable left
+      b"\x41\x02\x21\x69\x00\x00\x00\x00",  # poll left
+      b"\x42\x02\x10\x60\x00\x00\x00\x00",  # enable right
+      b"\x42\x02\x10\x01\x00\x00\x00\x00",  # disable right
+      b"\x42\x02\x21\x69\x00\x00\x00\x00",  # poll right
+    )
+    invalid = (
+      b"\x41\x02\x10\x61\x00\x00\x00\x00",  # another session
+      b"\x43\x02\x10\x60\x00\x00\x00\x00",  # another sub-address
+      b"\x41\x02\x10\x60\x01\x00\x00\x00",  # non-zero trailing bytes
+      b"\x41\x21\x00\x10\x00\x00\x00\x00",  # what TOP had for disable until 2026-12
+    )
+    # exactly what carcontroller sends
+    sent = [msg for side in (LEFT_SIDE, RIGHT_SIDE) for msg in
+            (create_set_bsm_debug_mode(side, True), create_set_bsm_debug_mode(side, False), create_bsm_polling_status(side))]
+    self.assertEqual([(0x750, dat, 0) for dat in valid], [tuple(msg) for msg in sent])
 
-    # Test BSM and door lock messages that should be allowed by your enhanced code
-    top_valid_uds_msgs = [
-      (not is_stock_longitudinal, b"\x41\x21\x00\x10\x00\x00\x00\x00"),   # 0x10002141 disable left BSM debug
-      (not is_stock_longitudinal, b"\x41\x02\x10\x60\x00\x00\x00\x00"),   # 0x60100241 enable left BSM debug
-      (not is_stock_longitudinal, b"\x41\x02\x21\x69\x00\x00\x00\x00"),   # 0x69210241 poll left BSM status
-      (not is_stock_longitudinal, b"\x42\x21\x00\x10\x00\x00\x00\x00"),   # 0x10002142 disable right BSM debug
-      (not is_stock_longitudinal, b"\x42\x02\x10\x60\x00\x00\x00\x00"),   # 0x60100242 enable right BSM debug
-      (not is_stock_longitudinal, b"\x42\x02\x21\x69\x00\x00\x00\x00"),   # 0x69210242 poll right BSM status
-      (not is_stock_longitudinal, b"\x40\x05\x30\x11\x00\x40\x00\x00"),
-      (not is_stock_longitudinal, b"\x40\x05\x30\x11\x00\x80\x00\x00"),
-      # the same requests with anything else in the upper four bytes stay blocked
-      (False, b"\x41\x21\x00\x10\x01\x00\x00\x00"),   # disable left BSM debug, non-zero tail
-      (False, b"\x40\x05\x30\x11\x00\x20\x00\x00"),   # door lock request, neither lock nor unlock
-    ]
+    secoc = bool(self.SAFETY_PARAM & ToyotaSafetyFlags.SECOC)
+    stock_longitudinal = bool(self.SAFETY_PARAM & ToyotaSafetyFlags.STOCK_LONGITUDINAL)
+    tester_present = b"\x0F\x02\x3E\x00\x00\x00\x00\x00"
 
-    for should_tx, msg in top_valid_uds_msgs:
-      diag_msg = libsafety_py.make_CANPacket(0x750, 0, msg)
-      result = self._tx(diag_msg)
-      self.assertEqual(should_tx, result, f"UDS test failed for msg {msg.hex()}")
+    for enabled in (False, True):
+      self.safety.set_safety_hooks(CarParams.SafetyModel.toyota, self.SAFETY_PARAM | (ToyotaSafetyFlags.ENHANCED_BSM if enabled else 0))
+      self.safety.init_tests()
+      for dat in valid:
+        self.assertEqual(enabled and not secoc, self._diagnostic_tx(dat), f"{enabled=} {dat.hex()}")
+      for dat in invalid:
+        self.assertFalse(self._diagnostic_tx(dat), f"{enabled=} {dat.hex()}")
+      self.assertEqual(not stock_longitudinal, self._diagnostic_tx(tester_present), f"{enabled=}")
+
+  def test_door_lock_diagnostics(self):
+    """TOP: automatic door locking and unlocking, the same with Fix Toyota BSM Signal on"""
+    stock_longitudinal = bool(self.SAFETY_PARAM & ToyotaSafetyFlags.STOCK_LONGITUDINAL)
+    for param in (0, ToyotaSafetyFlags.ENHANCED_BSM):
+      self.safety.set_safety_hooks(CarParams.SafetyModel.toyota, self.SAFETY_PARAM | param)
+      self.safety.init_tests()
+      for should_tx, dat in ((True, b"\x40\x05\x30\x11\x00\x40\x00\x00"),    # unlock
+                             (True, b"\x40\x05\x30\x11\x00\x80\x00\x00"),    # lock
+                             (False, b"\x40\x05\x30\x11\x00\x20\x00\x00"),   # neither
+                             (False, b"\x40\x05\x30\x11\x00\x40\x00\x01")):  # non-zero trailing byte
+        self.assertEqual(should_tx and not stock_longitudinal, self._diagnostic_tx(dat), dat.hex())
 
   def test_aeb_auto_brake_hold(self):
     """Test automatic brake hold functionality"""
