@@ -142,7 +142,9 @@ class TestEnhancedBsmCarController(unittest.TestCase):
 
   def test_no_session_at_low_speed(self):
     bsm = EnhancedBsmCarController()
-    self.assertEqual([], self.run_at(bsm, [0., 2., BSM_DEBUG_ENABLE_SPEED] * 100))
+    # one a card that crashed left on is ended, once
+    sent = self.run_at(bsm, [0., 2., BSM_DEBUG_ENABLE_SPEED] * 100)
+    self.assertEqual([(201, create_set_bsm_debug_mode(LEFT_SIDE, False)), (201, create_set_bsm_debug_mode(RIGHT_SIDE, False))], sent)
     self.assertEqual(2, len(self.run_at(bsm, [BSM_DEBUG_ENABLE_SPEED + 0.1], start=501)))
     # between the two speeds it stays as it is
     self.assertTrue(self.run_at(bsm, [(MIN_BSM_DEBUG_SPEED + BSM_DEBUG_ENABLE_SPEED) / 2] * 20, start=502))

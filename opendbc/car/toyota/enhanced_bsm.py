@@ -54,7 +54,9 @@ class EnhancedBsmCarState:
 class _BsmSideController:
   def __init__(self, side: int):
     self.side = side
-    self.debug_enabled = False
+    # None: not known. card started again on the road (a crash) finds the session as the last one left it: ended then, if the
+    # car is slow, or it stayed on until the car had been fast and slow again
+    self.debug_enabled: bool | None = None
     self.last_poll_frame = 0
 
   def update(self, frame: int, poll_phase: int, vego: float) -> list[CanData]:
@@ -72,7 +74,7 @@ class _BsmSideController:
         self.last_poll_frame = frame
       return can_sends
 
-    if self.debug_enabled and frame - self.last_poll_frame > 50:
+    if self.debug_enabled is None or (self.debug_enabled and frame - self.last_poll_frame > 50):
       can_sends.append(create_set_bsm_debug_mode(self.side, False))
       self.debug_enabled = False
 
