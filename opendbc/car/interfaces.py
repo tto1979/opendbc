@@ -118,21 +118,10 @@ class FluxModel:
   # Begin activation functions.
   # These are called by name using the keys in the model json file
   def sigmoid(self, x):
-    x_clipped = np.clip(x, -500.0, 500.0)
-    x_clipped = np.asarray(x_clipped)
-    positive_mask = x_clipped >= 0
-    negative_mask = ~positive_mask
-    result = np.zeros_like(x_clipped, dtype=np.float32)
-
-    if np.any(positive_mask):
-      exp_neg_x = np.exp(-x_clipped[positive_mask])
-      result[positive_mask] = 1.0 / (1.0 + exp_neg_x)
-
-    if np.any(negative_mask):
-      exp_x = np.exp(x_clipped[negative_mask])
-      result[negative_mask] = exp_x / (1.0 + exp_x)
-
-    return result
+    # TOP: exp of a negative number on both sides of 0, so none overflows. Was two masks and their assignments, most of the
+    # model's time, and controlsd runs it 3-4 times every 10 ms: the same numbers, bit for bit (test_nn_model.py)
+    exp_neg = np.exp(-np.abs(x))
+    return np.where(x >= 0, np.float32(1.0), exp_neg) / (np.float32(1.0) + exp_neg)
 
   def identity(self, x):
     return x
